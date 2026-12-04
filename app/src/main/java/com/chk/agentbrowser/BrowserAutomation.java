@@ -25,7 +25,7 @@ final class BrowserAutomation {
                     .put("args",new JSONObject().put("tool","browser").put("operation","capabilities"))))
             .put("operations",new JSONArray().put("capabilities").put("upload_file").put("upload_status")
                 .put("get_form").put("fill_form").put("verify_form").put("get_page_status").put("read_pdf")
-                .put("click_verified").put("click_when_enabled").put("download_file").put("download_status").put("publication_submit").put("set_viewport").put("get_viewport").put("full_page_scan"))
+                .put("click_verified").put("click_when_enabled").put("download_file").put("download_status").put("publication_submit").put("publication_reconcile").put("set_viewport").put("get_viewport").put("full_page_scan"))
             .put("upload",new JSONObject().put("required",new JSONArray().put("id").put("expected_host").put("selector").put("files"))
                 .put("files","[{workspace_path: chemin relatif CHK}]")
                 .put("max_files",8).put("max_local_bytes",WorkspaceStore.MAX_IMPORT)
@@ -34,6 +34,9 @@ final class BrowserAutomation {
             .put("forms",new JSONObject().put("required",new JSONArray().put("expected_host").put("fields"))
                 .put("fields","[{selector,kind:text|check|select,value:string|boolean}]")
                 .put("max_fields",24).put("readback",true))
+            .put("viewport",new JSONObject().put("set","set_viewport").put("get","get_viewport")
+                .put("tab_targeting","tab_id, sans changer l’onglet affiché").put("reload_default",false)
+                .put("confirmation","verified=true seulement après relecture de la largeur native et CSS du même onglet."))
             .put("publication","Préparer publication_prepare puis utiliser publication_submit avec compte, domaine et preuve finale ; aucun clic final rejoué automatiquement.")
             .put("session","Les mêmes onglets restent disponibles en mode autonome tant que le processus Android vit ; arrêt forcé, manque de mémoire ou arrêt du propriétaire peuvent interrompre le travail.");
         }catch(Exception e){return new JSONObject();}
@@ -78,6 +81,7 @@ final class BrowserAutomation {
                     guarded.put("wait_until_enabled",true);
                     VerifiedClick.run(web,guarded,UI,cb);return;
                 }
+                case "publication_reconcile":PublicationBrowserCommands.reconcile(context,web,args,cb);return;
                 case "publication_submit":{
                     String page=web.getUrl();long version=BrowserWebState.documentVersion(web);
                     form(web,args,false,new AgentClient.ResultCallback(){

@@ -559,7 +559,13 @@ public class MainActivity extends Activity {
         else if(action.equals("publication_submit"))extra="Publier ou programmer UNE fois sur la plateforme prévue, avec contrôle du résultat et journal anti-doublon";
         else if(action.equals("publication_handoff"))extra="Ouvrir TikTok/YouTube/Instagram officiel avec le MP4 CHK. Ne programme rien automatiquement et ne confirme aucune mise en ligne.";
 
-        else if(DesktopCommands.handles(action,args))extra="Utiliser les outils IA CHK : souris, vision, fichiers, tâches ou scripts";
+        else if(DesktopCommands.handles(action,args)){
+            JSONObject viewport=BrowserViewport.parameters(action,args);
+            extra=viewport==null?"Utiliser les outils IA CHK : souris, vision, fichiers, tâches ou scripts":
+                ("set_viewport".equals(viewport.optString("operation"))?"Modifier l’affichage":"Vérifier l’affichage")+
+                " de l’onglet "+viewport.optString("tab_id","actuel")+" sur "+viewport.optString("expected_host")+
+                (viewport.optBoolean("reload",false)?" (avec rechargement)":" (sans rechargement)");
+        }
         else if(KeyboardCommands.handles(action,args))extra="Utiliser le clavier agent pour inspecter ou remplir les champs";
         else switch(action){
             case "read_page":extra="Lire le texte actuellement visible dans la page";break;
@@ -620,6 +626,18 @@ public class MainActivity extends Activity {
         };
         if(!agentClient.commandEnabled(callback)){callback.finish(false,callback.isLocal3()?"Local 3 désactivé.":callback.isLocal2()?"Local 2 désactivé.":"MCP Render désactivé par le propriétaire.");return;}
         if(DesktopCommands.handles(action,args)){
+            JSONObject viewport=BrowserViewport.parameters(action,args);
+            if(viewport!=null){
+                WebView target=BrowserViewport.target(tabs,current,viewport);
+                if(target==null){callback.finish(false,"Onglet demandé introuvable ; liste les onglets avant de réessayer.");return;}
+                BrowserAutomation.execute(this,target,viewport,new AgentClient.ResultCallback(){
+                    public boolean isActive(){return callback.isActive();}
+                    public void finish(boolean ok,String result){
+                        if(!isDestroyed()&&current==target)updateDesktopToggle();
+                        callback.finish(ok,result);
+                    }
+                });return;
+            }
             if(args.optString("tool").equals("browser")||args.optString("target","native").equals("web")){showSpace("browser");if(home!=null)home.revealWeb();}
             DesktopCommands.execute(this,current,action,args,callback);return;
         }
@@ -995,14 +1013,15 @@ public class MainActivity extends Activity {
     private void updateDesktopToggle(){
         TextView toggle=findViewById(R.id.desktop_toggle);
         String url=current==null?"":current.getUrl();
-        boolean desktop=BrowserViewport.desktop(this,url);
+        boolean desktop=BrowserViewport.desktop(this,current,url);
         toggle.setText("PC");toggle.setTextColor(desktop?0xff69e2c6:0xffbfc2cd);
         toggle.setContentDescription(desktop?"Mode ordinateur actif : toucher pour mobile; appui long pour la largeur":
             "Mode mobile : toucher pour ordinateur; appui long pour la largeur");
     }
     private void toggleDesktop(){
         if(current==null||!BrowserPolicy.webUrl(current.getUrl())){toast("Ouvre un site avant de changer de mode");return;}
-        String url=current.getUrl();boolean desktop=!BrowserViewport.desktop(this,url);
+        String url=current.getUrl();boolean desktop=!BrowserViewport.desktop(this,current,url);
+        BrowserViewport.clearOverride(current,url);
         BrowserViewport.change(this,url,desktop?"desktop":"mobile",1366);
         BrowserSiteSettings.apply(this,current,url);
         BrowserViewport.apply(this,current,url);
@@ -1014,6 +1033,7 @@ public class MainActivity extends Activity {
         String url=current.getUrl();WebView tab=current;
         new AgentDialog.Builder(this).setTitle("Affichage du site")
             .setItems(new String[]{"Mobile","Ordinateur 1366","Ordinateur 1920","Automatique (Google Play / GitHub)"},(d,index)->{
+                BrowserViewport.clearOverride(tab,url);
                 BrowserViewport.change(this,url,index==0?"mobile":index==3?"auto":"desktop",index==2?1920:1366);
                 BrowserSiteSettings.apply(this,tab,url);
                 BrowserViewport.apply(this,tab,url);

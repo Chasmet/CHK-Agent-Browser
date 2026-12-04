@@ -138,6 +138,37 @@ public final class PublicationJobsIntegrationTest {
                 "publication_prepare",draft).getString("status"));
         }finally{journal.delete();}
     }
+    @Test public void tikTokScheduleCannotBeConfirmedByRedirectAndNeverReplays()throws Exception{
+        Context context=app();String id=uid();
+        File journal=AgentFiles.journal(context,"publications",id);
+        String upload="https://www.tiktok.com/tiktokstudio/upload",list="https://www.tiktok.com/tiktokstudio/content";
+        try{
+            PublicationJobs.command(context,"publication_prepare",draft(id,"tiktok",upload)
+                .put("account","@artist").put("schedule_at","2099-12-04T21:30:00+01:00"));
+            JSONObject args=new JSONObject().put("id",id).put("expected_host","www.tiktok.com")
+                .put("account_selector","#profile").put("selector","#schedule").put("mode","schedule")
+                .put("expected_url_contains",list);
+            try{PublicationJobs.begin(context,args,upload);fail("A bare URL cannot confirm a TikTok schedule");}
+            catch(Exception expected){}
+            args.put("schedule_proof",new JSONObject().put("listing_url",list)
+                .put("account_selector","#profile").put("row_selector",".row")
+                .put("caption_selector",".caption").put("status_selector",".status").put("schedule_selector",".date"));
+            assertEquals("click_pending",PublicationJobs.begin(context,args,upload).getString("status"));
+            JSONObject finished=PublicationJobs.finish(context,id,false,
+                new JSONObject().put("action_sent",true).put("outcome_confirmed",false).put("state","timed_out").toString(),upload);
+            assertEquals("uncertain",finished.getString("status"));
+            assertTrue(finished.getBoolean("action_sent"));
+            assertFalse(finished.getBoolean("retry_command"));
+            try{PublicationJobs.begin(context,args,upload);fail("The same job must never click twice");}
+            catch(Exception expected){}
+            try{PublicationJobs.reconcile(context,id,upload);fail("Reconciliation must happen on the intended list");}
+            catch(Exception expected){}
+            JSONObject verified=PublicationJobs.reconcile(context,id,list);
+            assertEquals("schedule_browser_confirmed",verified.getString("status"));
+            assertTrue(verified.getBoolean("remote_verified"));
+            assertTrue(verified.getBoolean("action_sent"));
+        }finally{journal.delete();}
+    }
     @Test public void taskPlannerAcceptsPublicationActionsAndRequiresPostcondition()throws Exception{
         JSONArray tasks=new JSONArray().put(new JSONObject().put("id","prepare")
             .put("action","publication_prepare").put("args",new JSONObject()))

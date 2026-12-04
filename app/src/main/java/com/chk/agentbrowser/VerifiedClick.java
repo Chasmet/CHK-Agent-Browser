@@ -30,7 +30,7 @@ public final class VerifiedClick {
         final java.util.concurrent.atomic.AtomicBoolean done=new java.util.concurrent.atomic.AtomicBoolean();
         WebView web;
         String condition, expectedUrl;
-        boolean urlOnly, attempted, reconciling;
+        boolean urlOnly, attempted, acknowledged, reconciling;
         long reconcileUntil;
         DeadlineCallback(AgentClient.ResultCallback parent,Handler handler,long timeout,boolean separateVerification){
             this.parent=parent;this.handler=handler;this.timeout=timeout;
@@ -38,11 +38,12 @@ public final class VerifiedClick {
                 if(!isActive())return;
                 if(attempted&&web!=null&&condition!=null&&BrowserWebState.alive(web)){
                     reconcile();
-                }else finish(false,result("timed_out",attempted?JSONObject.NULL:Boolean.FALSE,false,
+                }else finish(false,result("timed_out",sent(),false,
                     attempted?"Retour JavaScript absent : résultat inconnu, ne pas répéter le clic.":"Délai dépassé avant le clic : aucun geste envoyé."));
             };
             handler.postDelayed(expiry,timeout);
         }
+        Object sent(){return acknowledged?Boolean.TRUE:attempted?JSONObject.NULL:Boolean.FALSE;}
         void prepare(WebView target,String proof,boolean onlyUrl,String url){
             web=target;condition=proof;urlOnly=onlyUrl;expectedUrl=url;
         }
@@ -63,14 +64,14 @@ public final class VerifiedClick {
         void probe(){
             if(!isActive())return;
             if(web==null||!BrowserWebState.alive(web)||SystemClock.elapsedRealtime()>reconcileUntil){
-                finish(false,result("timed_out",attempted?JSONObject.NULL:Boolean.FALSE,false,
+                finish(false,result("timed_out",sent(),false,
                     "Action possiblement exécutée, mais aucun résultat observé. Ne pas répéter ; inspecter la page."));
                 return;
             }
             // For an URL-only condition the Android WebView URL remains observable
             // even if the JavaScript callback is lost during a navigation.
             if(urlOnly&&expectedUrl!=null&&web.getUrl()!=null&&web.getUrl().contains(expectedUrl)){
-                finish(true,result("completed",JSONObject.NULL,true,
+                finish(true,result("completed",sent(),true,
                     "URL attendue observée après clic incertain, sans deuxième clic."));
                 return;
             }
@@ -78,7 +79,7 @@ public final class VerifiedClick {
                 web.evaluateJavascript(condition,raw->{
                     if(!isActive())return;
                     if("DONE".equals(value(raw))){
-                        finish(true,result("completed",JSONObject.NULL,true,
+                        finish(true,result("completed",sent(),true,
                             "Condition réelle retrouvée après expiration JavaScript, sans répéter le clic."));
                     }
                 });
@@ -104,14 +105,19 @@ public final class VerifiedClick {
 
     public static void run(WebView web, JSONObject args, Handler handler,
                            AgentClient.ResultCallback parent) {
+        run(web,args,handler,parent,null);
+    }
+
+    static void run(WebView web,JSONObject args,Handler handler,
+                    AgentClient.ResultCallback parent,String observedCondition) {
         AgentClient.ResultCallback callback;
         boolean wait=args.optBoolean("wait_until_enabled",false);
         long budget=Math.max(800L,Math.min(25000L,args.optLong("timeout_ms",wait?20000L:10000L)));
         try { callback=AgentControl.lease(web,false,parent,Math.min(60000L,budget*(wait?2:1)+Math.min(9000L,budget)+3000L)); } catch(Exception e){parent.finish(false,e.getMessage());return;}
         callback=new DeadlineCallback(callback,handler,budget,wait);
-        runBounded(web,args,handler,callback);
+        runBounded(web,args,handler,callback,observedCondition);
     }
-    private static void runBounded(WebView web,JSONObject args,Handler handler,AgentClient.ResultCallback callback) {
+    private static void runBounded(WebView web,JSONObject args,Handler handler,AgentClient.ResultCallback callback,String observedCondition) {
         if(web == null) { callback.finish(false, "Aucune page active."); return; }
         final String selector=args.optString("selector", "");
         final String expectedSelector=args.optString("expected_selector", "");
@@ -121,7 +127,7 @@ public final class VerifiedClick {
         final boolean waitEnabled=args.optBoolean("wait_until_enabled",false);
         final String receiptId=args.optString("receipt_id","");
         if(selector.isEmpty() || selector.length()>340 ||
-            (expectedSelector.isEmpty() && expectedText.isEmpty() && expectedUrl.isEmpty()) ||
+            (observedCondition==null && expectedSelector.isEmpty() && expectedText.isEmpty() && expectedUrl.isEmpty()) ||
             expectedSelector.length()>340 || expectedText.length()>250 ||
             expectedUrl.length()>500 ||
             (waitEnabled && receiptId.isEmpty()) || (!receiptId.isEmpty()&&!receiptId.matches("[A-Za-z0-9_-]{1,100}"))) {
@@ -134,10 +140,10 @@ public final class VerifiedClick {
             }
         }
         final long timeout=Math.max(800L,Math.min(25000L,args.optLong("timeout_ms",waitEnabled?20000L:10000L)));
-        final String condition=BrowserScripts.condition(JSONObject.quote(expectedSelector),
+        final String condition=observedCondition!=null?observedCondition:BrowserScripts.condition(JSONObject.quote(expectedSelector),
                 JSONObject.quote(expectedText),JSONObject.quote(expectedUrl));
         if(callback instanceof DeadlineCallback)((DeadlineCallback)callback).prepare(web,condition,
-            !expectedUrl.isEmpty()&&expectedSelector.isEmpty()&&expectedText.isEmpty(),expectedUrl);
+            observedCondition==null&&!expectedUrl.isEmpty()&&expectedSelector.isEmpty()&&expectedText.isEmpty(),expectedUrl);
         final long start=SystemClock.elapsedRealtime();
         final String originalUrl=web.getUrl()==null?"":web.getUrl();
         final SharedPreferences receipts=!receiptId.isEmpty()
@@ -175,7 +181,7 @@ public final class VerifiedClick {
                 if(!callback.isActive()||!BrowserWebState.alive(web))return;
                 String state=value(before);
                 if("DONE".equals(state)){
-                    callback.finish(true,result("already_satisfied",false,false,"Condition déjà satisfaite avant la demande : aucun clic supplémentaire, aucun geste envoyé."));return;
+                    callback.finish(true,result("already_satisfied",false,observedCondition!=null,"Condition déjà satisfaite avant la demande : aucun clic supplémentaire, aucun geste envoyé."));return;
                 }
                 if(!"WAIT".equals(state)){
                     callback.finish(false,"État avant le clic non vérifiable : "+state);return;
@@ -218,6 +224,7 @@ public final class VerifiedClick {
                     receipts.edit().remove(receiptId).commit();
                 callback.finish(false,"Aucun clic confirmé : "+clicked);return;
             }
+            if(callback instanceof DeadlineCallback)((DeadlineCallback)callback).acknowledged=true;
             final Runnable[] verify=new Runnable[1];
             verify[0]=()->{
                 if(!callback.isActive()||!BrowserWebState.alive(web))return;

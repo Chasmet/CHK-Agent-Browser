@@ -1,3 +1,10 @@
+# CHK Browser — connexion Local 3 et pilotage des onglets
+
+- CHK distingue un appareil joignable, une reconnexion en cours et l’absence de réseau. Le serveur Local 3 1.1.8 ajoute l’état du dernier contact et précise quand une commande attend encore le téléphone.
+- Pour TikTok Studio (programmation de vidéos), un clic ne vaut pas confirmation. Le navigateur cherche la publication correspondant au compte, au texte, à la date et à l’heure dans la liste ; si elle reste incertaine, il vérifie à nouveau sans recliquer.
+- La commande Local 3 peut cibler un onglet par identifiant, passer en vue PC/mobile et relire le résultat. Les autres onglets ne changent pas.
+- Même identifiant d’application, même signature CI et mêmes réglages de mise à jour ; aucune réinitialisation de données.
+
 # Convertisseur multimédia local\n\n- Menu Fichiers > Convertir une copie ; MP3 320/256/192/128 kb/s, WAV, FLAC, AAC/M4A, OGG/Opus, vidéo MP4/MOV/MKV/AVI/WebM/3GP et GIF selon codecs disponibles. Extraction audio depuis vidéo.\n- Encodage local sur Android 7+ 64 bits, sans serveur ni abonnement ; source conservée, conversion annulable, contrôle des pistes/durée et refus d'écraser la destination. Les autres outils et la signature sont conservés.\n- Commande MCP files_convert étendue, catalogue version 6. Détails et limites : docs/MEDIA_CONVERTER.md.\n\n## Retrait des modes Android
 
 - CHK Agent Browser s’ouvre directement sur le navigateur Web. Les entrées Émulateur Android et Android direct ont été retirées, ainsi que QEMU et l’intégration Shizuku.

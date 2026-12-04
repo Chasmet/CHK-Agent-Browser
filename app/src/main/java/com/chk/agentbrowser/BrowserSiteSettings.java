@@ -23,8 +23,8 @@ final class BrowserSiteSettings {
         android.content.SharedPreferences prefs=app.getSharedPreferences(PREF,0);
         boolean google=host.equals("google.com")||host.endsWith(".google.com")||host.endsWith(".googleusercontent.com")||host.endsWith(".gstatic.com");
         CookieManager.getInstance().setAcceptThirdPartyCookies(web,prefs.getBoolean(host+":cookies",google));
-        if(prefs.contains(host+":desktop")||APPLIED.containsKey(web)){
-            boolean desktop=prefs.getBoolean(host+":desktop",false);
+        if(prefs.contains(host+":desktop")||APPLIED.containsKey(web)||BrowserViewport.hasOverride(web,url)){
+            boolean desktop=BrowserViewport.desktop(app,web,url);
             String agent=desktop?DESKTOP:WebSettings.getDefaultUserAgent(app);
             if(!agent.equals(web.getSettings().getUserAgentString()))web.getSettings().setUserAgentString(agent);
             if(desktop)APPLIED.put(web,true);else APPLIED.remove(web);
@@ -36,10 +36,10 @@ final class BrowserSiteSettings {
         android.content.SharedPreferences prefs=app.getSharedPreferences(PREF,0);
         LinearLayout panel=new LinearLayout(app);panel.setOrientation(LinearLayout.VERTICAL);panel.setPadding(28,12,28,12);
         TextView title=new TextView(app);title.setText(host+(web.getUrl().startsWith("http:")?"\nConnexion HTTP non chiffrée":""));panel.addView(title);
-        Switch desktop=new Switch(app);desktop.setText("Afficher la version ordinateur");desktop.setChecked(prefs.getBoolean(host+":desktop",false));panel.addView(desktop);
+        Switch desktop=new Switch(app);desktop.setText("Afficher la version ordinateur");desktop.setChecked(BrowserViewport.desktop(app,web,web.getUrl()));panel.addView(desktop);
         Switch cookies=new Switch(app);cookies.setText("Autoriser les cookies tiers pour ce site");cookies.setChecked(CookieManager.getInstance().acceptThirdPartyCookies(web));panel.addView(cookies);
         new AgentDialog.Builder(app).setTitle("Compatibilité du site").setView(panel)
-            .setPositiveButton("Appliquer et recharger",(d,w)->{prefs.edit().putBoolean(host+":desktop",desktop.isChecked()).putBoolean(host+":cookies",cookies.isChecked()).apply();apply(app,web,web.getUrl());BrowserViewport.apply(app,web,web.getUrl());web.reload();})
+            .setPositiveButton("Appliquer et recharger",(d,w)->{prefs.edit().putBoolean(host+":desktop",desktop.isChecked()).putBoolean(host+":cookies",cookies.isChecked()).apply();BrowserViewport.clearOverride(web,web.getUrl());apply(app,web,web.getUrl());BrowserViewport.apply(app,web,web.getUrl());web.reload();})
             .setNegativeButton("Annuler",null).show();
     }
     static boolean external(Activity app,String value){
