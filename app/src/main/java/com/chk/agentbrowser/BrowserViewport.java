@@ -9,6 +9,7 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.FrameLayout;
+import android.webkit.WebSettings;
 import android.webkit.WebView;
 import java.util.HashMap;
 import java.util.List;
@@ -22,6 +23,7 @@ final class BrowserViewport {
     private static final String PREF="browser_site_settings";
     private static final Handler UI=new Handler(Looper.getMainLooper());
     private static final Map<WebView,Map<String,Mode>> OVERRIDES=new WeakHashMap<>();
+    private static final Map<WebView,boolean[]> WIDE_SETTINGS=new WeakHashMap<>();
     private static final String PROBE="(function(){return JSON.stringify({css_width:innerWidth,css_height:innerHeight,client_width:document.documentElement.clientWidth,ready:document.readyState,url:location.href})})()";
     private static final class Mode {
         final boolean desktop;
@@ -102,6 +104,25 @@ final class BrowserViewport {
     private static int expectedWidth(Context app,ViewGroup parent,Mode mode){
         return mode.desktop?dp(app,mode.width):parent==null?dp(app,540):parent.getWidth();
     }
+    private static void applyLayoutPolicy(WebView web,String url,Mode mode){
+        WebSettings settings=web.getSettings();
+        if(hasOverride(web,url)&&!mode.desktop){
+            if(!WIDE_SETTINGS.containsKey(web))WIDE_SETTINGS.put(web,new boolean[]{
+                settings.getUseWideViewPort(),settings.getLoadWithOverviewMode()
+            });
+            // Chromium can retain the 1920 CSS layout when a detached WebView shrinks.
+            // With its wide viewport disabled, layout follows the native view width instead.
+            // No reload or replacement of the user's document is required.
+            if(settings.getLoadWithOverviewMode())settings.setLoadWithOverviewMode(false);
+            if(settings.getUseWideViewPort())settings.setUseWideViewPort(false);
+        }else{
+            boolean[] previous=WIDE_SETTINGS.remove(web);
+            if(previous!=null){
+                if(settings.getUseWideViewPort()!=previous[0])settings.setUseWideViewPort(previous[0]);
+                if(settings.getLoadWithOverviewMode()!=previous[1])settings.setLoadWithOverviewMode(previous[1]);
+            }
+        }
+    }
     static void apply(Context app,WebView web,String url){
         if(!BrowserWebState.alive(web))return;
         Mode mode=mode(app,web,url);
@@ -125,6 +146,7 @@ final class BrowserViewport {
                 View.MeasureSpec.makeMeasureSpec(h,View.MeasureSpec.EXACTLY));
             web.layout(0,0,w,h);
         }
+        applyLayoutPolicy(web,url,mode);
         web.setPivotX(0f);web.setPivotY(0f);
         if(Math.abs(web.getScaleX()-scale)>0.001f)web.setScaleX(scale);
         if(Math.abs(web.getScaleY()-scale)>0.001f)web.setScaleY(scale);
