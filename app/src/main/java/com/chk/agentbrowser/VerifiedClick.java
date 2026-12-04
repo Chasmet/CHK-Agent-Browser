@@ -148,7 +148,20 @@ public final class VerifiedClick {
         final String originalUrl=web.getUrl()==null?"":web.getUrl();
         final SharedPreferences receipts=!receiptId.isEmpty()
                 ?web.getContext().getApplicationContext().getSharedPreferences("chk-click-once-v1",0):null;
-        final String actionFingerprint="|"+selector+"|"+expectedSelector+"|"+expectedText+"|"+expectedUrl;
+        final String semanticGuard,semanticIdentity;
+        if(args.has("semantic_target")||args.has("semantic_document_url")){
+            try{
+                JSONObject query=BrowserSemanticSelectors.query(args.getJSONObject("semantic_target"));
+                String document=args.getString("semantic_document_url");
+                semanticGuard=BrowserSemanticSelectors.guardPredicate(web.getContext(),query,document);
+                semanticIdentity="|semantic:"+AgentVision.digest(document+"\n"+query.toString());
+            }catch(Exception invalid){
+                callback.finish(false,"Preuve de cible sémantique invalide. Aucun clic.");return;
+            }
+        }else{semanticGuard=null;semanticIdentity="";}
+        // Preserve the fingerprint of legacy requests. Semantic identities are separate, so an id
+        // cannot be reused for a different observed row or document, even with the same CSS selector.
+        final String actionFingerprint="|"+selector+"|"+expectedSelector+"|"+expectedText+"|"+expectedUrl+semanticIdentity;
         final String fingerprint=originalUrl+actionFingerprint;
         if(receipts!=null){
             String prior=receipts.getString(receiptId,"");
@@ -187,13 +200,13 @@ public final class VerifiedClick {
                     callback.finish(false,"État avant le clic non vérifiable : "+state);return;
                 }
                 if(!waitEnabled){clickOnce(web,selector,condition,handler,callback,
-                        start,timeout,receipts,receiptId,fingerprint);return;}
+                        start,timeout,receipts,receiptId,fingerprint,semanticGuard);return;}
                 web.evaluateJavascript(BrowserScripts.clickState(JSONObject.quote(selector)),raw->{
                     if(!callback.isActive()||!BrowserWebState.alive(web))return;
                     String status=value(raw);
                     if("READY".equals(status)){
                         clickOnce(web,selector,condition,handler,callback,
-                                start,timeout,receipts,receiptId,fingerprint);
+                                start,timeout,receipts,receiptId,fingerprint,semanticGuard);
                     }else if("WAIT".equals(status)||"MISSING".equals(status)){
                         if(SystemClock.elapsedRealtime()-start>=timeout)
                             callback.finish(false,"Bouton toujours désactivé/absent après attente ; aucun clic envoyé.");
@@ -207,7 +220,7 @@ public final class VerifiedClick {
 
     private static void clickOnce(WebView web,String selector,String condition,Handler handler,
                                   AgentClient.ResultCallback callback,long start,long timeout,
-                                  SharedPreferences receipts,String receiptId,String fingerprint){
+                                  SharedPreferences receipts,String receiptId,String fingerprint,String semanticGuard){
         if(!callback.isActive()||!BrowserWebState.alive(web))return;
         // Fail closed if Android is interrupted between dispatch and confirmation.
         if(receipts!=null && !receipts.edit().putString(receiptId,fingerprint).commit()){
@@ -215,12 +228,12 @@ public final class VerifiedClick {
         }
         if(callback instanceof DeadlineCallback)((DeadlineCallback)callback).attempting();
         final long clickedAt=SystemClock.elapsedRealtime();
-        web.evaluateJavascript(BrowserScripts.click(JSONObject.quote(selector)),raw->{
+        web.evaluateJavascript(BrowserScripts.click(JSONObject.quote(selector),semanticGuard),raw->{
             if(!callback.isActive())return;
             String clicked=value(raw);
             if(!"Clic effectué".equals(clicked)){
                 if(receipts!=null && ("Élément désactivé".equals(clicked)||
-                        "Élément introuvable".equals(clicked)))
+                        "Élément introuvable".equals(clicked)||"Cible sémantique non confirmée".equals(clicked)))
                     receipts.edit().remove(receiptId).commit();
                 callback.finish(false,"Aucun clic confirmé : "+clicked);return;
             }

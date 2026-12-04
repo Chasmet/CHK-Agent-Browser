@@ -626,6 +626,12 @@ public class MainActivity extends Activity {
         };
         if(!agentClient.commandEnabled(callback)){callback.finish(false,callback.isLocal3()?"Local 3 désactivé.":callback.isLocal2()?"Local 2 désactivé.":"MCP Render désactivé par le propriétaire.");return;}
         if(DesktopCommands.handles(action,args)){
+            JSONObject observation=BrowserAutomation.targetedObservation(action,args);
+            if(observation!=null){
+                WebView target=BrowserViewport.target(tabs,current,observation);
+                if(target==null){callback.finish(false,"Onglet demandé introuvable ; liste les onglets avant de réessayer.");return;}
+                BrowserAutomation.execute(this,target,observation,callback);return;
+            }
             JSONObject viewport=BrowserViewport.parameters(action,args);
             if(viewport!=null){
                 WebView target=BrowserViewport.target(tabs,current,viewport);

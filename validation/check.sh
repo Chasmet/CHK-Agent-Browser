@@ -18,3 +18,6 @@ javac -d "$task_tmp" app/src/main/java/com/chk/agentbrowser/BrowserPolicy.java a
 java -cp "$task_tmp" CapacityPolicyChecks
 
 node validation/test_scheduled_receipt.cjs
+
+node validation/test_publication_upload_observation.cjs
+node validation/test_draft_batch.cjs
