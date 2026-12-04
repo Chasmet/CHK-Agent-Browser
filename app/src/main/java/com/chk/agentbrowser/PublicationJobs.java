@@ -185,8 +185,9 @@ final class PublicationJobs {
             throw new Exception("Le compte connecté doit être vérifié avant publication.");
         String proofUrl=args.optString("expected_url_contains","");
         String proofText=args.optString("expected_text","");
+        boolean strict=ScheduledPublicationProof.required(job);
         if(selector.length()<2||selector.length()>340||
-            (proofText.trim().length()<6&&proofUrl.trim().length()<10))
+            (!strict&&proofText.trim().length()<6&&proofUrl.trim().length()<10))
             throw new Exception("Cible et preuve de publication ou de programmation trop faibles.");
         if(!proofUrl.isEmpty()&&!proofUrl.startsWith("https://"))
             throw new Exception("La preuve par URL doit être HTTPS complète.");
@@ -203,6 +204,7 @@ final class PublicationJobs {
             if(!f.isFile()||f.length()!=entry.getLong("size")||f.lastModified()!=entry.getLong("updated"))
                 throw new Exception("Média modifié depuis la préparation : "+entry.getString("path"));
         }
+        if(strict) job.put("schedule_proof",ScheduledPublicationProof.prepare(job,args,address));
         job.put("status","click_pending").put("attempted",System.currentTimeMillis())
             .put("proof_expected",new JSONObject().put("host",expected)
                 .put("text",proofText).put("url",proofUrl))
@@ -212,20 +214,44 @@ final class PublicationJobs {
     }
     static synchronized JSONObject finish(Context context,String id,boolean ok,String feedback,String page)throws Exception{
         File f=file(context,id);JSONObject job=AgentFiles.read(f);
+        if(job.optBoolean("remote_verified")&&job.has("schedule_proof"))return view(job);
         if(!"click_pending".equals(job.optString("status")))
             throw new Exception("Journal Publication incohérent.");
-        boolean clicked=ok&&feedback!=null&&feedback.startsWith("Clic confirmé");
-        if(ok&&feedback!=null&&feedback.startsWith("{"))try{
+        boolean strict=job.has("schedule_proof");
+        boolean clicked=ok&&!strict&&feedback!=null&&feedback.startsWith("Clic confirmé");
+        Object sent=JSONObject.NULL;
+        if(feedback!=null&&feedback.startsWith("{"))try{
             JSONObject proof=new JSONObject(feedback);
-            clicked=proof.optBoolean("action_sent",false)&&proof.optBoolean("outcome_confirmed",false)&&proof.optString("state").equals("completed");
+            sent=proof.opt("action_sent");
+            String state=proof.optString("state");
+            clicked=ok&&proof.optBoolean("outcome_confirmed",false)
+                &&(strict?(state.equals("completed")||state.equals("already_satisfied"))
+                :proof.optBoolean("action_sent",false)&&state.equals("completed"));
         }catch(org.json.JSONException ignored){clicked=false;}
         job.put("status",clicked?
             (job.optString("schedule_at").isEmpty()?"browser_confirmed":"schedule_browser_confirmed"):"uncertain");
-        job.put("remote_verified",clicked);
+        job.put("remote_verified",clicked).put("action_sent",sent==null?JSONObject.NULL:sent)
+            .put("retry_command",false);
         job.put("proof_page",page==null?"":page);
         job.put("proof_message",feedback==null?"":feedback.substring(0,Math.min(250,feedback.length())));
         job.put("updated",System.currentTimeMillis());
         AgentFiles.save(f,job);
+        return view(job);
+    }
+    static synchronized JSONObject reconcile(Context context,String id,String page)throws Exception{
+        File file=file(context,id);
+        JSONObject job=AgentFiles.read(file);
+        JSONObject proof=job.optJSONObject("schedule_proof");
+        if(proof==null||!proof.optString("url").equals(ScheduledPublicationProof.page(page))
+                ||!Arrays.asList("click_pending","uncertain","schedule_browser_confirmed").contains(job.optString("status")))
+            throw new Exception("Aucune tentative TikTok à vérifier sur cette liste.");
+        job.put("status","schedule_browser_confirmed").put("remote_verified",true)
+            .put("retry_command",false)
+            .put("proof_page",ScheduledPublicationProof.page(page))
+            .put("proof_message","Ligne de programmation vérifiée : compte, légende, statut et créneau. Aucun nouveau clic.")
+            .put("updated",System.currentTimeMillis());
+        if(!job.has("action_sent"))job.put("action_sent",JSONObject.NULL);
+        AgentFiles.save(file,job);
         return view(job);
     }
 }

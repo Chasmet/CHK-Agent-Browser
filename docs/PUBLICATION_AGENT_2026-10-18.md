@@ -77,3 +77,24 @@ Le navigateur ne contourne ni CAPTCHA, ni MFA, ni restrictions d'accès des plat
 - Une confirmation dans le navigateur n'est pas une preuve indépendante de la diffusion ou des statistiques publicitaires ; le journal conserve l'URL et le message observés.
 - Les très gros téléversements ou ceux qui s'appuient sur des dialogues propriétaires peuvent nécessiter une sélection assistée par le propriétaire.
 - Les outils de haut niveau `publication_*` transitent par **`browser_task_submit`**, déjà présent dans le serveur MCP : aucune nouvelle route Render n'est requise.
+
+### TikTok : preuve du créneau dans la liste des vidéos
+
+Pour une programmation TikTok, `publication_submit` exige le compte (@identifiant) et une preuve structurée dans `schedule_proof`. Ouvrir et inspecter préalablement la liste TikTok Studio afin de relever les sélecteurs qui correspondent réellement au compte connecté, à une ligne de vidéo et aux trois éléments distincts dans cette ligne. Exemple de forme (les sélecteurs ci-dessous sont fictifs) :
+
+```json
+{
+  "schedule_proof": {
+    "listing_url": "https://www.tiktok.com/tiktokstudio/content",
+    "account_selector": "#compte-connecte",
+    "row_selector": ".ligne-video",
+    "caption_selector": ".legende",
+    "status_selector": ".statut",
+    "schedule_selector": ".creneau"
+  }
+}
+```
+
+Le navigateur vérifie la correspondance avec le compte, la légende distincte, le statut programmé et le créneau du manifeste, tous dans une seule ligne visible. Un clic seul, une redirection, un toast générique ou un résultat absent ne suffit pas. Le journal d'une tentative est écrit avant le clic ; `action_sent` peut être vrai, faux ou inconnu, indépendamment de `remote_verified`.
+
+Si la liste n'est pas apparue dans l'onglet de soumission ou après un délai expiré, ouvrir la liste dans l'onglet à vérifier et appeler `desktop` en lecture du site avec `{"tool":"browser","operation":"publication_reconcile","id":"ID_DU_MANIFESTE","expected_host":"www.tiktok.com"}`. Cette opération n'envoie aucun clic, et peut être répétée si la liste arrive tardivement. Une programmation n'est rapportée que si `status=schedule_browser_confirmed` et `remote_verified=true`. Lorsqu'aucune ligne ne correspond, conserver « non confirmée » et ne pas recréer une demande de programmation.

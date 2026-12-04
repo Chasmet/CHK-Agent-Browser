@@ -9,6 +9,30 @@ import org.json.JSONObject;
  * DOM/browser confirmation is recorded separately from platform analytics. */
 final class PublicationBrowserCommands {
     private PublicationBrowserCommands(){}
+    static void reconcile(Context context,WebView web,JSONObject args,AgentClient.ResultCallback callback){
+        if(!callback.isActive()||!BrowserWebState.alive(web))return;
+        try{
+            String id=args.getString("id"),address=web.getUrl();
+            long version=BrowserWebState.documentVersion(web);
+            JSONObject job=PublicationJobs.command(context,PublicationJobs.ACTION_STATUS,new JSONObject().put("id",id));
+            JSONObject proof=job.optJSONObject("schedule_proof");
+            if(proof==null||!proof.optString("url").equals(ScheduledPublicationProof.page(address))
+                    ||!java.util.Arrays.asList("click_pending","uncertain","schedule_browser_confirmed").contains(job.optString("status")))
+                throw new Exception("Ouvre la liste TikTok Studio prévue pour cette tentative.");
+            web.evaluateJavascript(ScheduledPublicationProof.script(proof),raw->{
+                if(!callback.isActive())return;
+                try{
+                    boolean seen=BrowserWebState.alive(web)&&version==BrowserWebState.documentVersion(web)
+                        &&address.equals(web.getUrl())
+                        &&"DONE".equals(new org.json.JSONArray("["+raw+"]").optString(0));
+                    JSONObject result=seen?PublicationJobs.reconcile(context,id,address):new JSONObject()
+                        .put("id",id).put("status","unconfirmed").put("remote_verified",false).put("retry_command",false)
+                        .put("message","Ligne programmée non confirmée. Ne pas répéter le clic.");
+                    callback.finish(seen,result.toString());
+                }catch(Exception e){callback.finish(false,"Vérification indisponible. Aucun nouveau clic.");}
+            });
+        }catch(Exception e){callback.finish(false,e.getMessage());}
+    }
     static void submit(Context context,WebView web,JSONObject args,Handler handler,
                        AgentClient.ResultCallback callback){
         if(!callback.isActive())return;
@@ -24,9 +48,12 @@ final class PublicationBrowserCommands {
                 ||!originalAddress.equals(web.getUrl())){
                 callback.finish(false,"Page modifiée durant le contrôle de compte. Aucun clic.");return;
             }
+            final String proofScript;
             try{
                 // Record an irreversible attempt before dispatching the browser click.
-                PublicationJobs.begin(context,args,web.getUrl());
+                JSONObject job=PublicationJobs.begin(context,args,web.getUrl());
+                JSONObject proof=job.optJSONObject("schedule_proof");
+                proofScript=proof==null?null:ScheduledPublicationProof.script(proof);
             }catch(Exception e){callback.finish(false,"Publication refusée : "+e.getMessage());return;}
             final AgentClient.ResultCallback receipt=new AgentClient.ResultCallback(){
                 @Override public boolean isActive(){return callback.isActive();}
@@ -41,7 +68,7 @@ final class PublicationBrowserCommands {
                     }
                 }
             };
-            VerifiedClick.run(web,args,handler,receipt);
+            VerifiedClick.run(web,args,handler,receipt,proofScript);
         };
         try{
             JSONObject plan=PublicationJobs.command(context,PublicationJobs.ACTION_STATUS,
@@ -52,8 +79,8 @@ final class PublicationBrowserCommands {
             if(selector.length()<2||selector.length()>340){
                 callback.finish(false,"Sélecteur du compte connecté obligatoire ; inspecte d'abord la page.");return;
             }
-            web.evaluateJavascript(BrowserScripts.accountMatches(JSONObject.quote(selector),
-                JSONObject.quote(account)),raw->{
+            web.evaluateJavascript(ScheduledPublicationProof.required(plan)?ScheduledPublicationProof.accountScript(selector,account):
+                BrowserScripts.accountMatches(JSONObject.quote(selector),JSONObject.quote(account)),raw->{
                 try{
                     String state=new org.json.JSONArray("["+raw+"]").getString(0);
                     if(!"MATCH".equals(state)){

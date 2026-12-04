@@ -257,6 +257,16 @@ public final class BackgroundBrowser implements AgentClient.CommandHandler {
         final JSONObject parameters=args;
         if(DesktopCommands.handles(action,args)){
             if(DesktopCommands.nativeTarget(command)){DesktopCommands.execute(app,null,action,args,callback);return;}
+            JSONObject viewport=BrowserViewport.parameters(action,args);
+            if(viewport!=null){
+                // An explicit ID targets the shared tab without activating a different one.
+                WebView target=BrowserViewport.target(tabs,current,viewport);
+                if(viewport.has("tab_id")||target!=null&&target.getUrl()!=null){
+                    if(target==null){callback.finish(false,"Onglet demandé introuvable ; liste les onglets avant de réessayer.");return;}
+                    BrowserAutomation.execute(app,target,viewport,callback);return;
+                }
+                restore();afterLoad(()->BrowserAutomation.execute(app,current,viewport,callback));return;
+            }
             restore();afterLoad(()->DesktopCommands.execute(app,current,action,parameters,callback));return;
         }
         if(WorkspaceCommands.handles(action)){if(!AgentClient.get(app).commandEnabled(callback)){callback.finish(false,"MCP désactivé");return;}WorkspaceCommands.run(app,action,args,callback);return;}
