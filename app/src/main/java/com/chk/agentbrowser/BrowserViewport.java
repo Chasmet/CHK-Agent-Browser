@@ -1,11 +1,13 @@
 package com.chk.agentbrowser;
 
+import android.app.Activity;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.Gravity;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.FrameLayout;
@@ -104,6 +106,36 @@ final class BrowserViewport {
     private static int expectedWidth(Context app,ViewGroup parent,Mode mode){
         return mode.desktop?dp(app,mode.width):parent==null?dp(app,540):parent.getWidth();
     }
+    /** A detached renderer may not consume a smaller surface until it reattaches to a window. */
+    private static Runnable stageShrink(Context app,WebView web,Mode mode){
+        if(mode.desktop||web.getParent()!=null||web.isAttachedToWindow()
+            ||web.getWidth()<=expectedWidth(app,null,mode)||!(app instanceof Activity))return ()->{};
+        Activity activity=(Activity)app;
+        View decor=activity.getWindow().getDecorView();
+        if(activity.isFinishing()||activity.isDestroyed()||!decor.isAttachedToWindow()
+            ||!(decor instanceof FrameLayout))return ()->{};
+        FrameLayout root=(FrameLayout)decor;
+        FrameLayout stage=new FrameLayout(app){
+            @Override public boolean dispatchTouchEvent(MotionEvent event){return false;}
+        };
+        stage.setAlpha(0f);
+        stage.setFocusable(false);
+        stage.setDescendantFocusability(ViewGroup.FOCUS_BLOCK_DESCENDANTS);
+        stage.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+        int w=expectedWidth(app,null,mode),h=dp(app,960);
+        Runnable cleanup=()->{
+            if(web.getParent()==stage)stage.removeView(web);
+            if(stage.getParent()==root)root.removeView(stage);
+        };
+        try{
+            root.addView(stage,0,new FrameLayout.LayoutParams(w,h,Gravity.TOP|Gravity.LEFT));
+            stage.addView(web,new FrameLayout.LayoutParams(w,h,Gravity.TOP|Gravity.LEFT));
+            return cleanup;
+        }catch(RuntimeException e){
+            cleanup.run();
+            return ()->{};
+        }
+    }
     private static void applyLayoutPolicy(WebView web,String url,Mode mode){
         WebSettings settings=web.getSettings();
         if(hasOverride(web,url)&&!mode.desktop){
@@ -172,8 +204,8 @@ final class BrowserViewport {
         return client<=Math.max(1024,logical+32);
     }
     private static void verify(Context app,WebView web,String expectedHost,long beforeReload,Mode expected,
-                               boolean reload,AgentClient.ResultCallback cb){
-        if(!cb.isActive())return;
+                               boolean reload,Runnable cleanup,AgentClient.ResultCallback cb){
+        if(!cb.isActive()){cleanup.run();return;}
         class Check implements Runnable {
             boolean done;
             JSONObject last;
@@ -181,6 +213,7 @@ final class BrowserViewport {
             void finish(boolean ok,String message){
                 if(done)return;
                 done=true;UI.removeCallbacks(timeout);UI.removeCallbacks(this);
+                cleanup.run();
                 if(!cb.isActive())return;
                 try{
                     JSONObject out=last==null?new JSONObject().put("tab_id",BrowserTabIds.id(web)):last;
@@ -232,6 +265,7 @@ final class BrowserViewport {
     }
     static void command(Context app,WebView web,JSONObject args,boolean write,AgentClient.ResultCallback cb){
         if(!cb.isActive())return;
+        Runnable cleanup=()->{};
         try{
             String url=web.getUrl();String h=host(url);
             // BrowserAutomation already checks expected_host before reaching this point.
@@ -240,6 +274,7 @@ final class BrowserViewport {
             long previous=BrowserWebState.documentVersion(web);
             if(write){
                 expected=changeTab(web,url,args.getString("mode"),args.optInt("width",1366));
+                cleanup=stageShrink(app,web,expected);
                 apply(app,web,url);
                 if(reload){
                     BrowserSiteSettings.apply(app,web,url);
@@ -248,7 +283,7 @@ final class BrowserViewport {
                 // Without explicit reload, leave the current document's user-agent alone.
                 // BrowserSiteSettings applies the tab override on the next navigation.
             }
-            verify(app,web,h,previous,expected,reload,cb);
-        }catch(Exception e){cb.finish(false,"Mode PC non appliqué : "+e.getMessage());}
+            verify(app,web,h,previous,expected,reload,cleanup,cb);
+        }catch(Exception e){cleanup.run();cb.finish(false,"Mode PC non appliqué : "+e.getMessage());}
     }
 }

@@ -137,6 +137,11 @@ public final class BrowserViewportIntegrationTest {
             Reply mobile=local3(app,"browser_viewport",new JSONObject(args.toString()).put("mode","mobile"));
             assertTrue(mobile.raw,mobile.ok);assertEquals("mobile",mobile.json().getString("mode"));
             assertTrue(mobile.json().getJSONObject("dom").getInt("client_width")<1904);
+            ins.runOnMainSync(()->assertNull("The temporary staging view must be removed",first.get().getParent()));
+            assertSame(second.get(),current.get(owner));
+            Reply mobileReadback=local3(app,"browser_viewport_status",args);
+            assertTrue(mobileReadback.raw,mobileReadback.ok);
+            assertEquals("mobile",mobileReadback.json().getString("mode"));
             assertEquals(JSONObject.quote("conserver"),javascript(ins,first.get(),"document.querySelector('#draft').value"));
         }finally{
             local.edit().putBoolean("enabled",false).commit();
