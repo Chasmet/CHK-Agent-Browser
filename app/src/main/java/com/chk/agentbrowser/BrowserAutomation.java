@@ -12,7 +12,8 @@ import java.util.UUID;
 
 /** Platform-independent browser operations carried by Windows 1.3's existing desktop action. */
 final class BrowserAutomation {
-    static final int VERSION=3;
+    // Additive operations are advertised without changing the legacy browser protocol.
+    static final int VERSION=2;
     private static final Handler UI=new Handler(Looper.getMainLooper());
     private static final String PREF="browser_upload_jobs_v1";
     private static final String PROCESS=UUID.randomUUID().toString();

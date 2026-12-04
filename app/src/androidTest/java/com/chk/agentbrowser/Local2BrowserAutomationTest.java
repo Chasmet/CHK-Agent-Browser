@@ -122,6 +122,26 @@ public final class Local2BrowserAutomationTest {
         assertTrue(nativeCall("browser_fill_fields",args).json().getBoolean("verified"));
         assertEquals("\"Dans la brume #CHK\"",eval(page,"document.querySelector('#preview').textContent"));
     }
+    // Exercise the new standalone WebView fixtures through the existing CI suite.
+    @Test public void draftBatchPreparesAndVerifiesWithoutPublishing()throws Exception{
+        BrowserDraftBatchIntegrationTest fixture=new BrowserDraftBatchIntegrationTest();
+        fixture.rejectsDuplicateFileOrDateAndMoreThanFiveRows();
+        fixture.fiveRowsVerifyIndependentlyAndTogetherWithoutPublishing();
+    }
+    @Test public void semanticTargetsRespectVisibilityNamesAndRowOwnership()throws Exception{
+        BrowserSemanticSelectorsTest fixture=new BrowserSemanticSelectorsTest();
+        try{fixture.setup();fixture.rejectsDuplicateEvenWhenOnlyOneTargetIsOnScreen();}
+        finally{fixture.close();}
+        fixture=new BrowserSemanticSelectorsTest();
+        try{fixture.setup();fixture.resolvesExactAccessibleNamesAndGuardRejectsDomDrift();}
+        finally{fixture.close();}
+        fixture=new BrowserSemanticSelectorsTest();
+        try{fixture.setup();fixture.requiresExactUniqueRowForGroundedUnlabeledSvg();}
+        finally{fixture.close();}
+    }
+    @Test public void semanticClickCannotDispatchAfterIdentityDrift()throws Exception{
+        new SemanticClickGuardIntegrationTest().exactRowGuardRejectsDriftBeforeDispatch();
+    }
     @Test public void legacyDesktopCarrierFillsAndVerifiesDynamicFields()throws Exception{
         WebView web=open("example.com","<html><body><input id='title'><div id='caption' contenteditable='true'></div>"
             +"<input type='checkbox' id='audience'><select id='visibility'><option value='private'>Private</option><option value='schedule'>Schedule</option></select>"
