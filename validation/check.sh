@@ -21,3 +21,4 @@ node validation/test_scheduled_receipt.cjs
 
 node validation/test_publication_upload_observation.cjs
 node validation/test_draft_batch.cjs
+node validation/test_youtube_shorts.cjs

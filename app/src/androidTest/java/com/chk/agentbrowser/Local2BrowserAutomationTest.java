@@ -142,6 +142,30 @@ public final class Local2BrowserAutomationTest {
     @Test public void semanticClickCannotDispatchAfterIdentityDrift()throws Exception{
         new SemanticClickGuardIntegrationTest().exactRowGuardRejectsDriftBeforeDispatch();
     }
+    @Test public void youtubeShortsRejectsWrongSavedTimeAndVerifiesExactDraft()throws Exception{
+        String channel="UCaaaaaaaaaaaaaaaaaaaaaa",id="A123456789B",title="Néon d’Andromède";
+        String link="<a id='video-link' href='https://youtube.com/shorts/"+id+"'>Short</a>";
+        String html="<main>"+link+"<div id='title-textarea'><div contenteditable='true'>fichier.mp4</div></div>"
+            +"<div id='description-textarea'><div contenteditable='true'>ancien</div></div></main>"
+            +"<ytcp-video-share-dialog><tp-yt-paper-dialog><p>Video scheduled</p>"
+            +"<p id='confirmation'>Your video will be set to public on December 5, 2026 at 6:30 PM</p>"
+            +"<p>"+title+"</p><a href='https://youtube.com/shorts/"+id+"?feature=share'>Short</a>"
+            +"</tp-yt-paper-dialog></ytcp-video-share-dialog>";
+        WebView web=open("studio.youtube.com","<!doctype html><p>fixture</p>");
+        WebFixture.load(instrument,web,"https://studio.youtube.com/channel/"+channel+"/videos/short?d=ud&udvid="+id,html,"!!document.getElementById('confirmation')");
+        JSONObject config=new JSONObject().put("channel_id",channel).put("video_id",id).put("title",title)
+            .put("description","Rap français.").put("dates",new JSONArray().put("December 5, 2026"))
+            .put("times",new JSONArray().put("6:00 PM"));
+        String prepare=YouTubeShortsFlow.fixtureScript(app,config,"prepare");
+        assertTrue(new JSONObject(new JSONArray("["+eval(web,prepare)+"]").getString(0)).getBoolean("verified"));
+        String receipt=YouTubeShortsFlow.fixtureScript(app,config,"receipt");
+        JSONObject wrong=new JSONObject(new JSONArray("["+eval(web,receipt)+"]").getString(0));
+        assertEquals("schedule_mismatch",wrong.getString("state"));assertFalse(wrong.getBoolean("verified"));
+        eval(web,"document.getElementById('confirmation').innerText='Your video will be set to public on December 5, 2026 at 6:00 PM';true");
+        JSONObject right=new JSONObject(new JSONArray("["+eval(web,receipt)+"]").getString(0));
+        assertTrue(right.getBoolean("verified"));assertFalse(right.getBoolean("publication_submitted"));
+    }
+
     @Test public void legacyDesktopCarrierFillsAndVerifiesDynamicFields()throws Exception{
         WebView web=open("example.com","<html><body><input id='title'><div id='caption' contenteditable='true'></div>"
             +"<input type='checkbox' id='audience'><select id='visibility'><option value='private'>Private</option><option value='schedule'>Schedule</option></select>"
