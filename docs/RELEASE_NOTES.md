@@ -589,3 +589,7 @@ Mise à jour générale de fiabilité du navigateur, des fichiers, des notes et 
 - Mise à jour : téléchargement identique réutilisé et vérification de l’APK en arrière-plan dans Réglages.
 
 Même application et même signature Android. Installer par-dessus la version existante, sans désinstaller.
+
+## YouTube Shorts : préparation et reçu exact
+- Préparer les métadonnées des brouillons en lot, relire la confirmation de date et d’heure et bloquer la répétition du clic pour le même Short. Les anciens parcours restent inchangés.
+- Les formulaires non reconnus restent à traiter manuellement. Voir docs/LOCAL3_YOUTUBE_SHORTS.md.

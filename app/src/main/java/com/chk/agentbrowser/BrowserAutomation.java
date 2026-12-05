@@ -27,7 +27,8 @@ final class BrowserAutomation {
             .put("operations",new JSONArray().put("capabilities").put("upload_file").put("upload_status")
                 .put("get_form").put("fill_form").put("verify_form").put("get_page_status").put("read_pdf")
                 .put("click_verified").put("click_when_enabled").put("download_file").put("download_status").put("publication_submit").put("publication_reconcile").put("set_viewport").put("get_viewport").put("full_page_scan")
-                .put("resolve_target").put("batch_draft_verify").put("publication_reconcile_batch").put("publication_receipt_status"))
+                .put("resolve_target").put("batch_draft_verify").put("publication_reconcile_batch").put("publication_receipt_status").put("youtube_short_metadata_prepare").put("youtube_short_metadata_verify")
+                .put("youtube_short_schedule_once").put("youtube_short_schedule_receipt"))
             .put("upload",new JSONObject().put("required",new JSONArray().put("id").put("expected_host").put("selector").put("files"))
                 .put("files","[{workspace_path: chemin relatif CHK}]")
                 .put("max_files",8).put("max_local_bytes",WorkspaceStore.MAX_IMPORT)
@@ -49,6 +50,9 @@ final class BrowserAutomation {
             .put("publication_observation",new JSONObject()
                 .put("receipts","publication_receipt_status").put("reconcile","publication_reconcile_batch")
                 .put("confirmation","Le choix de fichier et le traitement visible ne confirment pas la programmation."))
+            .put("youtube_shorts",new JSONObject().put("prepare","youtube_short_metadata_prepare")
+                .put("verify_metadata","youtube_short_metadata_verify").put("schedule_once","youtube_short_schedule_once")
+                .put("receipt","youtube_short_schedule_receipt").put("dispatched_is_confirmation",false))
             .put("publication","Préparer publication_prepare puis utiliser publication_submit avec compte, domaine et preuve finale ; aucun clic final rejoué automatiquement.")
             .put("session","Les mêmes onglets restent disponibles en mode autonome tant que le processus Android vit ; arrêt forcé, manque de mémoire ou arrêt du propriétaire peuvent interrompre le travail.");
         }catch(Exception e){return new JSONObject();}
@@ -60,7 +64,9 @@ final class BrowserAutomation {
             if(!"browser".equals(p.optString("tool")))return null;
             switch(p.optString("operation")){
                 case "resolve_target":case "batch_draft_verify":
-                case "publication_reconcile_batch":case "publication_receipt_status":return p;
+                case "publication_reconcile_batch":case "publication_receipt_status":
+                case "youtube_short_metadata_prepare":case "youtube_short_metadata_verify":
+                case "youtube_short_schedule_once":case "youtube_short_schedule_receipt":return p;
                 default:return null;
             }
         }catch(Exception e){return null;}
@@ -110,6 +116,9 @@ final class BrowserAutomation {
                 case "batch_draft_verify":BrowserDraftBatch.verify(web,args,cb);return;
                 case "publication_reconcile_batch":PublicationBrowserCommands.reconcileBatch(context,web,args,cb);return;
                 case "publication_receipt_status":PublicationBrowserCommands.receiptStatus(context,web,args,cb);return;
+                case "youtube_short_metadata_prepare":case "youtube_short_metadata_verify":
+                case "youtube_short_schedule_once":case "youtube_short_schedule_receipt":
+                    YouTubeShortsFlow.execute(context,web,args,cb);return;
                 case "publication_submit":{
                     String page=web.getUrl();long version=BrowserWebState.documentVersion(web);
                     form(web,args,false,new AgentClient.ResultCallback(){
