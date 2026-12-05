@@ -142,6 +142,35 @@ public final class Local2BrowserAutomationTest {
     @Test public void semanticClickCannotDispatchAfterIdentityDrift()throws Exception{
         new SemanticClickGuardIntegrationTest().exactRowGuardRejectsDriftBeforeDispatch();
     }
+    @Test public void creatorShortcutsUseTheWebHomeAndOpenTheirExactUrls()throws Exception{
+        open("example.com","<html><body>Offline test fixture</body></html>");
+        String[] labels={"Google","YouTube","ChatGPT","GitHub","YouTube Studio","TikTok Studio","Instagram"};
+        String[] expected={"https://www.google.com","https://www.youtube.com","https://chatgpt.com","https://github.com",
+            "https://studio.youtube.com/","https://www.tiktok.com/tiktokstudio","https://www.instagram.com/"};
+        instrument.runOnMainSync(()->{
+            java.util.ArrayList<String> opened=new java.util.ArrayList<>();
+            BrowserHome tested=new BrowserHome(browser,browser.findViewById(R.id.address),
+                new BrowserStore(app),opened::add);
+            android.view.View homeView=browser.findViewById(R.id.start_page);
+            for(String label:labels){
+                tested.newStart();
+                tested.page("https://www.google.com/");
+                assertEquals(android.view.View.VISIBLE,homeView.getVisibility());
+                java.util.ArrayList<android.view.View> matches=new java.util.ArrayList<>();
+                homeView.findViewsWithText(matches,label,android.view.View.FIND_VIEWS_WITH_CONTENT_DESCRIPTION);
+                android.view.View tile=null;
+                for(android.view.View match:matches)if(label.contentEquals(match.getContentDescription())){
+                    assertNull(label,tile);tile=match;
+                }
+                assertNotNull(label,tile);
+                assertTrue(label,tile.isFocusable());
+                assertTrue(label,tile.performClick());
+            }
+            assertArrayEquals(expected,opened.toArray(new String[0]));
+            tested.page("https://example.com/");
+            assertEquals(android.view.View.GONE,homeView.getVisibility());
+        });
+    }
     @Test public void youtubeShortsRejectsWrongSavedTimeAndVerifiesExactDraft()throws Exception{
         String channel="UCaaaaaaaaaaaaaaaaaaaaaa",id="A123456789B",title="Néon d’Andromède";
         String link="<a id='video-link' href='https://youtube.com/shorts/"+id+"'>Short</a>";
