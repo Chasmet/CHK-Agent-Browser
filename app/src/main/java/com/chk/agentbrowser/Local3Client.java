@@ -156,7 +156,7 @@ public final class Local3Client {
         AgentTasks.recoverLocal3(app);
     }
     public void stop(){
-        running=false;generation++;main.removeCallbacks(loop);
+        running=false;generation++;lastTaskResultMs=-1L;main.removeCallbacks(loop);
         status="Désactivé";
     }
     public JSONObject snapshot() throws Exception{
@@ -369,13 +369,19 @@ public final class Local3Client {
             }
         });
     }
+    // A short burst keeps consecutive agent steps responsive, with no faster idle
+    // polling when the browser is not being used. Network backoff is unchanged.
+    private volatile long lastTaskResultMs=-1L;
+    static long idlePollDelay(long now,long lastResult){
+        return lastResult>=0L&&now>=lastResult&&now-lastResult<5000L?300L:1000L;
+    }
     private void poll(){
         if(!running||!enabled()||!paired()||busy)return;
         busy=true;
         final int session=generation, idLength=p.getString("app_id","").length();
         final String id=p.getString("app_id",""),secret=p.getString("secret","");
         io.execute(()->{
-            long delay=1000L;
+            long delay=idlePollDelay(android.os.SystemClock.elapsedRealtime(),lastTaskResultMs);
             try{
                 if(session!=generation||!running||idLength!=36)return;
                 try{syncConsent(id,secret);}catch(Exception e){permissionStatus="Serveur à mettre à jour : "+safe(e);}
@@ -412,6 +418,8 @@ public final class Local3Client {
                     catch(java.io.IOException e){
                         if(!resultClosed(e))throw e;
                     }
+                    lastTaskResultMs=android.os.SystemClock.elapsedRealtime();
+                    delay=idlePollDelay(lastTaskResultMs,lastTaskResultMs);
                     String receipt=item.toString();
                     if(receipt.length()>8192)receipt=new JSONObject().put("task_id",tid).put("result",new JSONObject().put("ok",false)
                         .put("execution_state","already_completed").put("retry_command",false).put("message","Tâche déjà exécutée et résultat transmis. Lire son résultat initial sur le serveur ; aucun rejeu.")).toString();

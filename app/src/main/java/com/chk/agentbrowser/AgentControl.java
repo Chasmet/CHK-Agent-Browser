@@ -165,48 +165,9 @@ final class AgentControl {
                 try{
                     JSONObject result;try{result=new JSONObject(text);}catch(Exception ignored){result=new JSONObject().put("message",text);}
                     boolean sent=ok&&result.optBoolean("ok",true);JSONObject inputResult=result;
-                    JSONObject afterParams=new JSONObject().put("target",snapshot.target).put("capture",p.optBoolean("capture_after",false));
-                    // DOM transitions can finish after the gesture callback. Read the
-                    // postcondition repeatedly, without sending another input.
-                    final long verificationDeadline=SystemClock.elapsedRealtime()+5000L;
-                    final Runnable[] readAfter=new Runnable[1];
-                    readAfter[0]=()->{
-                        if(finished.get()||!cb.isActive())return;
-                        try{observeAt(app,snapshot.web.get(),afterParams,wrap(this,(seen,afterText)->{
-                            if(finished.get()||!cb.isActive())return;
-                            try{
-                                JSONObject after=seen?new JSONObject(afterText):new JSONObject().put("observation_error",afterText);
-                                boolean confirmed=sent&&seen&&p.has("expect")&&matches(p.getJSONObject("expect"),after,p.getJSONObject("input"));
-                                if(sent&&!confirmed&&p.has("expect")&&SystemClock.elapsedRealtime()<verificationDeadline){
-                                    WorkspaceCommands.UI.postDelayed(readAfter[0],400L);
-                                    return;
-                                }
-                                if(!finished.compareAndSet(false,true))return;
-                                WorkspaceCommands.UI.removeCallbacks(interrupted);
-                                String state=!sent?"unconfirmed":confirmed?"completed":"action_sent";
-                                JSONObject out=new JSONObject().put("ok",confirmed).put("id",id).put("state",state)
-                                    .put("action_attempted",true).put("action_sent",sent?Boolean.TRUE:JSONObject.NULL)
-                                    .put("effect_uncertain",!confirmed).put("outcome_confirmed",confirmed)
-                                    .put("verified",confirmed).put("retry_command",false)
-                                    .put("input_result",inputResult).put("after",after);
-                                complete(journal,saved,cb,lane,id,confirmed,out,null);
-                            }catch(Exception e){
-                                if(finished.compareAndSet(false,true)){
-                                    WorkspaceCommands.UI.removeCallbacks(interrupted);
-                                    complete(journal,saved,cb,lane,id,false,null,
-                                        "Observation finale impossible après geste : ne pas le répéter. "+message(e));
-                                }
-                            }
-                        }));
-                        }catch(Exception readError){
-                            if(finished.compareAndSet(false,true)){
-                                WorkspaceCommands.UI.removeCallbacks(interrupted);
-                                complete(journal,saved,cb,lane,id,false,null,
-                                    "Observation différée impossible : action incertaine, ne pas répéter. "+message(readError));
-                            }
-                        }
-                    };
-                    readAfter[0].run();
+                    long started=SystemClock.elapsedRealtime();
+                    new AfterAction(app,p,this,cb,snapshot,id,lane,journal,saved,finished,
+                        interrupted,sent,inputResult,started).read(p.optBoolean("capture_after",false)&&(!sent||!p.has("expect")));
                 }catch(Exception e){if(finished.compareAndSet(false,true))complete(journal,saved,cb,lane,id,false,null,message(e));}
             }
         };
@@ -230,7 +191,7 @@ final class AgentControl {
                     }
                     if(tool.equals("pointer")){
                         input.put("expected_context",snapshot.context).put("expected_revision",snapshot.revision);
-                        AgentPointer.execute(app,web,input,guarded);
+                        AgentPointer.executeFromVerifiedControl(app,web,input,guarded);
                     }else{
                         input.put("expected_context",snapshot.keyboardContext);
                         KeyboardCommands.run(app,web,"keyboard",input,guarded);
@@ -238,6 +199,69 @@ final class AgentControl {
                 }catch(Exception e){if(finished.compareAndSet(false,true)){WorkspaceCommands.UI.removeCallbacks(interrupted);complete(journal,saved,cb,lane,id,false,new JSONObject(),message(e));}}
             }));
         }catch(Exception e){if(finished.compareAndSet(false,true)){WorkspaceCommands.UI.removeCallbacks(interrupted);complete(journal,saved,cb,lane,id,false,new JSONObject(),message(e));}}
+    }
+    /** One gesture, followed by bounded read-only checks on the original tab.
+     * Capture pixels only on the final read, never in the polling loop. */
+    private static final class AfterAction {
+        final Context app;final JSONObject p,saved,inputResult;final AgentClient.ResultCallback guard,cb;
+        final Snapshot snapshot;final String id,lane;final File journal;
+        final java.util.concurrent.atomic.AtomicBoolean finished;final Runnable interrupted;
+        final boolean sent;final long started;int checks;
+        AfterAction(Context app,JSONObject p,AgentClient.ResultCallback guard,AgentClient.ResultCallback cb,
+                    Snapshot snapshot,String id,String lane,File journal,JSONObject saved,
+                    java.util.concurrent.atomic.AtomicBoolean finished,Runnable interrupted,
+                    boolean sent,JSONObject inputResult,long started){
+            this.app=app;this.p=p;this.guard=guard;this.cb=cb;this.snapshot=snapshot;this.id=id;this.lane=lane;
+            this.journal=journal;this.saved=saved;this.finished=finished;this.interrupted=interrupted;
+            this.sent=sent;this.inputResult=inputResult;this.started=started;
+        }
+        void read(boolean capture){
+            if(!guard.isActive())return;
+            try{
+                WebView web=snapshot.web.get();
+                View root=snapshot.root.get();
+                JSONObject params=new JSONObject().put("target",snapshot.target).put("capture",capture);
+                if(snapshot.target.equals("web")&&(root==null||AgentVision.target(params,web)!=root))
+                    throw new Exception("Onglet cible remplacé.");
+                ++checks;
+                observeAt(app,web,params,wrap(guard,(seen,text)->{
+                    if(!guard.isActive())return;
+                    try{
+                        JSONObject after=seen?new JSONObject(text):new JSONObject().put("observation_error",text);
+                        long elapsed=SystemClock.elapsedRealtime()-started;
+                        boolean confirmed=sent&&seen&&p.has("expect")&&matches(p.getJSONObject("expect"),after,p.getJSONObject("input"));
+                        if(!capture&&sent&&!confirmed&&p.has("expect")&&elapsed<5000L){
+                            long interval=elapsed<600L?50L:elapsed<1500L?120L:400L;
+                            WorkspaceCommands.UI.postDelayed(()->read(false),Math.min(interval,5000L-elapsed));
+                            return;
+                        }
+                        if(!capture&&p.optBoolean("capture_after",false)){
+                            read(true);
+                            return;
+                        }
+                        finish(after,confirmed,elapsed);
+                    }catch(Exception e){fail(e);}
+                }));
+            }catch(Exception e){fail(e);}
+        }
+        private void finish(JSONObject after,boolean confirmed,long elapsed)throws Exception{
+            String state=!sent?"unconfirmed":confirmed?"completed":"action_sent";
+            JSONObject out=new JSONObject().put("ok",confirmed).put("id",id).put("state",state)
+                .put("action_attempted",true).put("action_sent",sent?Boolean.TRUE:JSONObject.NULL)
+                .put("effect_uncertain",!confirmed).put("outcome_confirmed",confirmed)
+                .put("verified",confirmed).put("retry_command",false)
+                .put("verification_ms",elapsed).put("verification_checks",checks)
+                .put("input_result",inputResult).put("after",after);
+            if(!finished.compareAndSet(false,true))return;
+            WorkspaceCommands.UI.removeCallbacks(interrupted);
+            complete(journal,saved,cb,lane,id,confirmed,out,null);
+        }
+        private void fail(Exception e){
+            if(!finished.compareAndSet(false,true))return;
+            WorkspaceCommands.UI.removeCallbacks(interrupted);
+            complete(journal,saved,cb,lane,id,false,null,
+                "Observation finale impossible après geste : ne pas le répéter. "+message(e));
+        }
     }
     private static boolean matches(JSONObject expect,JSONObject after,JSONObject input)throws Exception{
         if(expect.has("url_contains")&&!after.optString("url").contains(expect.getString("url_contains")))return false;

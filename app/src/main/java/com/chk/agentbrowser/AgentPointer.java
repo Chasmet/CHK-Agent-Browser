@@ -18,10 +18,15 @@ final class AgentPointer {
     }
     private static void executeLeased(Context app,WebView web,JSONObject p,AgentClient.ResultCallback cb){
         if(p.optString("target","native").equals("web")){
-            try{AgentVision.target(p,web);AgentVision.observeWeb(app,web,new AgentVision.Observation(){public void ready(JSONObject info){if(cb.isActive())executeReady(app,web,p,cb);}public void failed(String error){if(cb.isActive())cb.finish(false,error);}});}catch(Exception e){cb.finish(false,e.getMessage());}
-        }else executeReady(app,web,p,cb);
+            try{AgentVision.target(p,web);AgentVision.observeWeb(app,web,new AgentVision.Observation(){public void ready(JSONObject info){if(cb.isActive())executeReady(app,web,p,cb,false);}public void failed(String error){if(cb.isActive())cb.finish(false,error);}});}catch(Exception e){cb.finish(false,e.getMessage());}
+        }else executeReady(app,web,p,cb,false);
     }
-    private static void executeReady(Context app,WebView web,JSONObject p,AgentClient.ResultCallback cb){
+    /** AgentControl calls this synchronously after a fresh revision check under its
+     * exclusive input lease. Standalone pointer calls still observe before dispatch. */
+    static void executeFromVerifiedControl(Context app,WebView web,JSONObject p,AgentClient.ResultCallback cb){
+        executeReady(app,web,p,cb,true);
+    }
+    private static void executeReady(Context app,WebView web,JSONObject p,AgentClient.ResultCallback cb,boolean controlAfterObservation){
         if(!cb.isActive())return;
         try{
             View root=AgentVision.target(p,web);AgentVision.guard(root,p);
@@ -42,7 +47,7 @@ final class AgentPointer {
             boolean move=gesture.equals("drag")||gesture.equals("swipe");float endX=move?point(p,"end_x",sx,root.getWidth()):x,endY=move?point(p,"end_y",sy,root.getHeight()):y;
             int duration=p.optInt("duration_ms",move?650:gesture.equals("long_press")?ViewConfiguration.getLongPressTimeout()+200:70);
             if(duration<40||duration>5000||gesture.equals("long_press")&&duration<ViewConfiguration.getLongPressTimeout()+50)throw new Exception("Durée tactile invalide.");
-            new Gesture(root,web,p,cb,gesture,x,y,endX,endY,duration).start();
+            new Gesture(root,web,p,cb,gesture,x,y,endX,endY,duration,controlAfterObservation).start();
         }catch(Exception e){cb.finish(false,e.getMessage()==null?"Geste impossible.":e.getMessage());}
     }
     private static float point(JSONObject p,String key,float scale,int bound)throws Exception{
@@ -50,8 +55,8 @@ final class AgentPointer {
         double n=((Number)raw).doubleValue()*scale;if(Double.isNaN(n)||Double.isInfinite(n)||n<0||n>=bound)throw new Exception("Coordonnée hors de l’écran : "+key);return (float)n;
     }
     private static final class Gesture {
-        final View root;final WebView web;final JSONObject p;final AgentClient.ResultCallback cb;final String kind;final float x,y,ex,ey;final int duration;long down;boolean accepted,held;int tap;
-        Gesture(View r,WebView w,JSONObject p,AgentClient.ResultCallback cb,String kind,float x,float y,float ex,float ey,int duration){root=r;web=w;this.p=p;this.cb=cb;this.kind=kind;this.x=x;this.y=y;this.ex=ex;this.ey=ey;this.duration=duration;}
+        final View root;final WebView web;final JSONObject p;final AgentClient.ResultCallback cb;final String kind;final float x,y,ex,ey;final int duration;final boolean controlAfterObservation;long down;boolean accepted,held;int tap;
+        Gesture(View r,WebView w,JSONObject p,AgentClient.ResultCallback cb,String kind,float x,float y,float ex,float ey,int duration,boolean controlAfterObservation){root=r;web=w;this.p=p;this.cb=cb;this.kind=kind;this.x=x;this.y=y;this.ex=ex;this.ey=ey;this.duration=duration;this.controlAfterObservation=controlAfterObservation;}
         boolean valid(){try{return cb.isActive()&&AgentVision.target(p,web)==root&&AgentVision.context(root).equals(p.optString("expected_context"));}catch(Exception e){return false;}}
         boolean event(int action,float x,float y){if(action!=MotionEvent.ACTION_CANCEL)AgentFeedback.point(root,x,y,"Souris CHK");MotionEvent e=MotionEvent.obtain(down,SystemClock.uptimeMillis(),action,x,y,0);e.setSource(InputDevice.SOURCE_TOUCHSCREEN);try{return root.dispatchTouchEvent(e);}catch(RuntimeException failure){return false;}finally{e.recycle();}}
         void start(){if(!valid())return;down=SystemClock.uptimeMillis();held=true;accepted=event(MotionEvent.ACTION_DOWN,x,y);WorkspaceCommands.UI.postDelayed(this::tick,16);}
@@ -61,6 +66,13 @@ final class AgentPointer {
             if(elapsed<duration){if(kind.equals("drag")||kind.equals("swipe")){float t=elapsed/(float)duration;event(MotionEvent.ACTION_MOVE,x+(ex-x)*t,y+(ey-y)*t);}WorkspaceCommands.UI.postDelayed(this::tick,16);return;}
             event(MotionEvent.ACTION_UP,ex,ey);held=false;
             if(kind.equals("double_tap")&&tap++==0){WorkspaceCommands.UI.postDelayed(this::start,100);return;}
+            if(controlAfterObservation){
+                // Control immediately performs its own guarded after-observation.
+                try{cb.finish(true,new JSONObject().put("ok",accepted).put("gesture_sent",true)
+                    .put("touch_accepted",accepted).put("outcome_confirmed",false).toString());}
+                catch(Exception e){cb.finish(false,e.getMessage());}
+                return;
+            }
             WorkspaceCommands.UI.postDelayed(()->{
                 if(!cb.isActive())return;
                 try{JSONObject out=new JSONObject().put("ok",accepted).put("gesture_sent",true).put("touch_accepted",accepted).put("outcome_confirmed",false);

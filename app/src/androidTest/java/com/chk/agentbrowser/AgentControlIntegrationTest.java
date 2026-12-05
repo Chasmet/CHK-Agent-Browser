@@ -90,6 +90,27 @@ public final class AgentControlIntegrationTest {
         assertEquals("The replay must not cause another DOM click",
             clicksBeforeReplay,js(web,"window.clicks||0"));
     }
+    @Test public void delayedWebEffectIsConfirmedInSameReceiptWithoutAnotherInput()throws Exception{
+        assertEquals("true",js(web,"document.querySelector('#draft').addEventListener('change',()=>{window.changes=(window.changes||0)+1;setTimeout(()=>{document.querySelector('button').textContent='Réponse prête'},330)});true"));
+        JSONObject seen=observe("web","");
+        JSONObject input=new JSONObject().put("tool","keyboard").put("operation","replace")
+            .put("selector",field(seen).getString("selector")).put("text","Texte");
+        JSONObject request=action(seen,input).put("expect",new JSONObject().put("text_contains","Réponse prête"));
+        JSONObject done=call(request).json();
+        assertTrue(done.toString(),done.getBoolean("outcome_confirmed"));
+        assertTrue(done.getJSONObject("after").getString("tab_id").equals(seen.getString("tab_id")));
+        assertTrue(done.getInt("verification_checks")>=1);
+        assertEquals("1",js(web,"window.changes"));
+        assertTrue(call(request).json().getBoolean("replayed"));
+        assertEquals("1",js(web,"window.changes"));
+    }
+    @Test public void localTransportUsesFastPollingOnlyAfterRecentActivity(){
+        assertEquals(1000L,Local3Client.idlePollDelay(90000L,-1L));
+        assertEquals(300L,Local3Client.idlePollDelay(90000L,90000L));
+        assertEquals(300L,Local3Client.idlePollDelay(94999L,90000L));
+        assertEquals(1000L,Local3Client.idlePollDelay(95000L,90000L));
+        assertEquals(1000L,Local3Client.idlePollDelay(1000L,90000L));
+    }
     @Test public void conditionTrueBeforeControlActionIsNotAnEffectConfirmation()throws Exception{
         JSONObject seen=observe("web","");JSONObject request=action(seen,pointer(seen,"Exécuter")).put("expect",new JSONObject().put("text_contains","Exécuter"));
         JSONObject result=call(request).json();assertEquals("already_satisfied",result.getString("state"));assertFalse(result.getBoolean("action_sent"));assertFalse(result.getBoolean("outcome_confirmed"));assertEquals("0",js(web,"window.clicks||0"));
