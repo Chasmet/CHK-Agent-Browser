@@ -12,6 +12,7 @@ import java.util.UUID;
 
 /** Platform-independent browser operations carried by Windows 1.3's existing desktop action. */
 final class BrowserAutomation {
+    // Additive operations are advertised without changing the legacy browser protocol.
     static final int VERSION=2;
     private static final Handler UI=new Handler(Looper.getMainLooper());
     private static final String PREF="browser_upload_jobs_v1";
@@ -25,7 +26,8 @@ final class BrowserAutomation {
                     .put("args",new JSONObject().put("tool","browser").put("operation","capabilities"))))
             .put("operations",new JSONArray().put("capabilities").put("upload_file").put("upload_status")
                 .put("get_form").put("fill_form").put("verify_form").put("get_page_status").put("read_pdf")
-                .put("click_verified").put("click_when_enabled").put("download_file").put("download_status").put("publication_submit").put("publication_reconcile").put("set_viewport").put("get_viewport").put("full_page_scan"))
+                .put("click_verified").put("click_when_enabled").put("download_file").put("download_status").put("publication_submit").put("publication_reconcile").put("set_viewport").put("get_viewport").put("full_page_scan")
+                .put("resolve_target").put("batch_draft_verify").put("publication_reconcile_batch").put("publication_receipt_status"))
             .put("upload",new JSONObject().put("required",new JSONArray().put("id").put("expected_host").put("selector").put("files"))
                 .put("files","[{workspace_path: chemin relatif CHK}]")
                 .put("max_files",8).put("max_local_bytes",WorkspaceStore.MAX_IMPORT)
@@ -37,9 +39,31 @@ final class BrowserAutomation {
             .put("viewport",new JSONObject().put("set","set_viewport").put("get","get_viewport")
                 .put("tab_targeting","tab_id, sans changer l’onglet affiché").put("reload_default",false)
                 .put("confirmation","verified=true seulement après relecture de la largeur native et CSS du même onglet."))
+            .put("semantic",new JSONObject().put("resolve","resolve_target")
+                .put("identity","role + name exact ; scope facultatif pour lever les doublons")
+                .put("tab_targeting","tab_id optionnel ; ne change pas l’onglet affiché")
+                .put("side_effects",false))
+            .put("draft_batch",new JSONObject().put("transport","workflow_run / browser_batch_plan")
+                .put("max_items",5).put("verify","batch_draft_verify")
+                .put("submits_publication",false))
+            .put("publication_observation",new JSONObject()
+                .put("receipts","publication_receipt_status").put("reconcile","publication_reconcile_batch")
+                .put("confirmation","Le choix de fichier et le traitement visible ne confirment pas la programmation."))
             .put("publication","Préparer publication_prepare puis utiliser publication_submit avec compte, domaine et preuve finale ; aucun clic final rejoué automatiquement.")
             .put("session","Les mêmes onglets restent disponibles en mode autonome tant que le processus Android vit ; arrêt forcé, manque de mémoire ou arrêt du propriétaire peuvent interrompre le travail.");
         }catch(Exception e){return new JSONObject();}
+    }
+    /** New observations can target a retained tab without changing the owner’s foreground. */
+    static JSONObject targetedObservation(String action,JSONObject args){
+        try{
+            JSONObject p=DesktopCommands.parameters(action,args);
+            if(!"browser".equals(p.optString("tool")))return null;
+            switch(p.optString("operation")){
+                case "resolve_target":case "batch_draft_verify":
+                case "publication_reconcile_batch":case "publication_receipt_status":return p;
+                default:return null;
+            }
+        }catch(Exception e){return null;}
     }
     private static String host(WebView web){
         return web==null||web.getUrl()==null?"":Uri.parse(web.getUrl()).getHost();
@@ -82,6 +106,10 @@ final class BrowserAutomation {
                     VerifiedClick.run(web,guarded,UI,cb);return;
                 }
                 case "publication_reconcile":PublicationBrowserCommands.reconcile(context,web,args,cb);return;
+                case "resolve_target":BrowserSemanticSelectors.resolve(web,args,cb);return;
+                case "batch_draft_verify":BrowserDraftBatch.verify(web,args,cb);return;
+                case "publication_reconcile_batch":PublicationBrowserCommands.reconcileBatch(context,web,args,cb);return;
+                case "publication_receipt_status":PublicationBrowserCommands.receiptStatus(context,web,args,cb);return;
                 case "publication_submit":{
                     String page=web.getUrl();long version=BrowserWebState.documentVersion(web);
                     form(web,args,false,new AgentClient.ResultCallback(){

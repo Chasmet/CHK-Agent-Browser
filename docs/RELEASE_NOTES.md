@@ -1,3 +1,10 @@
+# CHK Browser · Lots Local 3 et reçus de programmation
+
+- Local 3 peut préparer jusqu’à cinq brouillons dans un seul lot vérifié sur Android. Le journal conserve les preuves par ligne, le temps écoulé et la vérification finale du lot. Aucun envoi ni publication n’est déclenché par cette préparation.
+- Les commandes peuvent repérer un contrôle par rôle, nom exact et ligne. Une cible absente, masquée, ambiguë ou modifiée est refusée plutôt que remplacée par une autre.
+- Le suivi sépare fichier sélectionné, progression affichée par le site et programmation confirmée dans la liste. Une relecture groupée des reçus ne renvoie aucun clic.
+- Mise à jour Android par-dessus la version installée : identifiant, certificat de signature, onglets et données existantes conservés.
+
 # CHK Browser — connexion Local 3 et pilotage des onglets
 
 - CHK distingue un appareil joignable, une reconnexion en cours et l’absence de réseau. Le serveur Local 3 1.1.8 ajoute l’état du dernier contact et précise quand une commande attend encore le téléphone.

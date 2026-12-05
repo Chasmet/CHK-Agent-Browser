@@ -13,11 +13,22 @@ final class AgentTasks {
     private static final Set<String> ACTIONS=new HashSet<>(Arrays.asList("files_detect_format","files_copy_content","files_extract_archive","files_convert","files_search_content","files_media_inspect","files_verify","files_archive_list","files_archive_read","files_database","files_edit_text","files_stat","files_hash","files_zip","files_unzip","files_external","document_create","document_read","document_page","media_frame","video_editor_capabilities","video_editor_project_import","video_editor_timeline","video_editor_subtitles_generate","video_editor_history","video_editor_queue_add","video_editor_queue_status","video_editor_queue_pause","video_editor_queue_resume","video_editor_project_read","video_editor_project_save","video_editor_project_open","video_editor_export","video_editor_status","video_editor_wait","video_editor_verify_output","get_form","wait_for_element","click_verified","type","select_option","check","upload_file","download_file","keyboard","desktop","files_list","files_catalog","files_mkdir","files_copy","files_move","files_trash","files_read_text","files_write_text","notes_list","notes_read","notes_save","media_info","media_analyze_audio","media_audio_capabilities","media_transcribe","workspace_status","tabs","list_tabs","get_page_status","read_page","scroll","collect_public_comments","open_url","new_tab","open_tab","resume_visible_page","publication_prepare","publication_status","publication_list","publication_cancel","publication_submit","publication_handoff","switch_tab","close_tab","translate_page"));
     private AgentTasks(){}
     static void requestCancel(String id){active.put(id,false);}
-    static void validate(JSONArray steps)throws Exception{
+    static void validate(JSONArray steps)throws Exception{validate(steps,false);}
+    private static void validate(JSONArray steps,boolean draftBatch)throws Exception{
         if(steps==null||steps.length()<1)throw new Exception("Une tâche doit contenir au moins une étape.");
         HashSet<String> ids=new HashSet<>();
         for(int i=0;i<steps.length();i++){
             JSONObject step=steps.getJSONObject(i);String id=step.getString("id");if(!id.matches("[A-Za-z0-9_-]{1,45}")||!ids.add(id))throw new Exception("Chaque étape doit avoir un identifiant unique.");
+            if(draftBatch){
+                if(!BrowserDraftBatch.STEP.equals(step.getString("action"))||step.optJSONObject("args")==null)
+                    throw new Exception("Étape préparatoire invalide.");
+                JSONObject verification=step.optJSONObject("verify");
+                if(!BrowserDraftBatch.readOnly(step.getJSONObject("args"))&&
+                    (verification==null||!BrowserDraftBatch.STEP.equals(verification.optString("action"))||
+                        !BrowserDraftBatch.readOnly(verification.getJSONObject("args"))))
+                    throw new Exception("Une préparation exige une vérification indépendante.");
+                continue;
+            }
             validateAction(step.getString("action"),step.optJSONObject("args"));
             JSONObject verify=step.optJSONObject("verify");if(verify!=null){String action=verify.getString("action");JSONObject args=verify.optJSONObject("args");validateAction(action,args);
                 if(!readOnly(action,args))throw new Exception("Une vérification doit uniquement lire l’état.");
@@ -64,7 +75,7 @@ final class AgentTasks {
             if(tool.equals("studio")&&!StudioMcp.OPERATIONS.contains(StudioMcp.operation(p)))throw new Exception("Opération Studio MCP inconnue");
             if(tool.equals("hearing")&&!Arrays.asList("status","capabilities","media","analyze","transcribe").contains(p.optString("operation")))throw new Exception("Écoute dans une tâche : utiliser analyse ou transcription, puis écouter séparément les extraits.");
             if(tool.equals("control")&&!Arrays.asList("observe","status","capabilities","act").contains(p.optString("operation")))throw new Exception("Opération de contrôle non autorisée dans une tâche.");
-            if(tool.equals("browser")&&!Arrays.asList("upload_file","upload_status","get_form","fill_form","verify_form","get_page_status","read_pdf","click_verified","click_when_enabled","download_file","download_status","publication_reconcile").contains(p.optString("operation")))throw new Exception("Opération navigateur non autorisée dans une tâche.");
+            if(tool.equals("browser")&&!Arrays.asList("upload_file","upload_status","get_form","fill_form","verify_form","get_page_status","read_pdf","click_verified","click_when_enabled","download_file","download_status","publication_reconcile","resolve_target","publication_reconcile_batch","publication_receipt_status","batch_draft_verify").contains(p.optString("operation")))throw new Exception("Opération navigateur non autorisée dans une tâche.");
             if(tool.equals("vision")&&p.optBoolean("capture",false))throw new Exception("Utilise la vision structurée dans une tâche, puis capture séparément.");
         }
         if(Arrays.asList("type","select_option","check","click_verified","upload_file","wait_for_element").contains(action)){
@@ -88,7 +99,7 @@ final class AgentTasks {
                 throw new Exception("Importation : entre 1 et 8 fichiers autorisés sont requis.");
         }
     }
-    private static boolean readOnly(String action,JSONObject p){return action.equals("desktop")&&p.optString("tool").equals("production")&&ProductionMcp.readOnly(p)||action.equals("desktop")&&p.optString("tool").equals("tor")&&TorMcp.readOnly(p)||action.equals("desktop")&&p.optString("tool").equals("studio")&&StudioMcp.readOnly(p)||action.equals("desktop")&&p.optString("tool").equals("hearing")||action.equals("desktop")&&p.optString("tool").equals("control")&&Arrays.asList("observe","status","capabilities").contains(p.optString("operation"))||action.equals("desktop")&&p.optString("tool").equals("browser")&&Arrays.asList("download_status","upload_status","get_form","verify_form","get_page_status","read_pdf","publication_reconcile").contains(p.optString("operation"))||action.equals("files_external")&&Arrays.asList("external_roots","external_list","external_read_text").contains(p.optString("operation"))||action.equals("keyboard")&&p.optString("operation").equals("inspect")||action.equals("desktop")&&(p.optString("tool").equals("vision")||p.optString("tool").equals("files")&&Arrays.asList("stat","status","external_list","external_read_text").contains(p.optString("operation")))||Arrays.asList("files_detect_format","files_copy_content","files_search_content","files_media_inspect","files_verify","files_archive_list","files_archive_read","files_database","files_stat","files_hash","document_read","document_page","media_frame","video_editor_capabilities","video_editor_queue_status","video_editor_status","video_editor_wait","video_editor_verify_output","video_editor_project_read","files_list","files_catalog","files_read_text","notes_list","notes_read","media_info","media_analyze_audio","media_audio_capabilities","media_transcribe","workspace_status","tabs","list_tabs","get_page_status","get_form","wait_for_element","read_page","publication_status","publication_list").contains(action);}
+    private static boolean readOnly(String action,JSONObject p){return action.equals("desktop")&&p.optString("tool").equals("production")&&ProductionMcp.readOnly(p)||action.equals("desktop")&&p.optString("tool").equals("tor")&&TorMcp.readOnly(p)||action.equals("desktop")&&p.optString("tool").equals("studio")&&StudioMcp.readOnly(p)||action.equals("desktop")&&p.optString("tool").equals("hearing")||action.equals("desktop")&&p.optString("tool").equals("control")&&Arrays.asList("observe","status","capabilities").contains(p.optString("operation"))||action.equals("desktop")&&p.optString("tool").equals("browser")&&Arrays.asList("download_status","upload_status","get_form","verify_form","get_page_status","read_pdf","publication_reconcile","resolve_target","publication_reconcile_batch","publication_receipt_status","batch_draft_verify").contains(p.optString("operation"))||action.equals("files_external")&&Arrays.asList("external_roots","external_list","external_read_text").contains(p.optString("operation"))||action.equals("keyboard")&&p.optString("operation").equals("inspect")||action.equals("desktop")&&(p.optString("tool").equals("vision")||p.optString("tool").equals("files")&&Arrays.asList("stat","status","external_list","external_read_text").contains(p.optString("operation")))||Arrays.asList("files_detect_format","files_copy_content","files_search_content","files_media_inspect","files_verify","files_archive_list","files_archive_read","files_database","files_stat","files_hash","document_read","document_page","media_frame","video_editor_capabilities","video_editor_queue_status","video_editor_status","video_editor_wait","video_editor_verify_output","video_editor_project_read","files_list","files_catalog","files_read_text","notes_list","notes_read","media_info","media_analyze_audio","media_audio_capabilities","media_transcribe","workspace_status","tabs","list_tabs","get_page_status","get_form","wait_for_element","read_page","publication_status","publication_list").contains(action);}
     static JSONObject command(Context c,JSONObject p)throws Exception{
         return command(c,p,false);
     }
@@ -98,12 +109,16 @@ final class AgentTasks {
     static JSONObject command(Context c,JSONObject p,boolean local2,boolean local3)throws Exception{
         String id=p.getString("id"),op=p.optString("operation","status");File file=AgentFiles.journal(c,"tasks",id);JSONObject state;
         if(op.equals("submit")){
-            JSONArray steps=p.getJSONArray("steps");validate(steps);String fingerprint=AgentVision.digest(steps.toString());
+            JSONArray input=p.getJSONArray("steps");boolean draftBatch=BrowserDraftBatch.envelope(input);
+            if(draftBatch&&!local3)throw new Exception("Le lot de brouillons requiert Local 3.");
+            JSONArray steps=draftBatch?BrowserDraftBatch.expand(input.getJSONObject(0)):input;
+            validate(steps,draftBatch);String fingerprint=AgentVision.digest(steps.toString());
             if(file.exists()){state=AgentFiles.read(file);if(!state.getString("fingerprint").equals(fingerprint))throw new Exception("Cet identifiant appartient à une autre tâche.");}
-            else{JSONArray rows=new JSONArray();for(int i=0;i<steps.length();i++)rows.put(new JSONObject(steps.getJSONObject(i).toString()).put("state","pending"));state=new JSONObject().put("id",id).put("fingerprint",fingerprint).put("state","ready").put("steps",rows).put("created",System.currentTimeMillis()).put("auto_resume",p.optBoolean("auto_resume",false)).put("safe_read_retries",2);AgentFiles.save(file,state);}
+            else{JSONArray rows=new JSONArray();for(int i=0;i<steps.length();i++)rows.put(new JSONObject(steps.getJSONObject(i).toString()).put("state","pending"));state=new JSONObject().put("id",id).put("fingerprint",fingerprint).put("state","ready").put("steps",rows).put("created",System.currentTimeMillis()).put("auto_resume",p.optBoolean("auto_resume",false)).put("safe_read_retries",2).put("draft_batch",draftBatch);AgentFiles.save(file,state);}
             if(state.getString("state").equals("ready"))start(c,file,state,local2,local3);
         }else{
             state=AgentFiles.read(file);
+            if(state.optBoolean("draft_batch")&&!local3)throw new Exception("Le lot de brouillons requiert Local 3.");
             if(!running.contains(id)&&state.optString("state").equals("running")){
                 for(int i=0;i<state.getJSONArray("steps").length();i++){JSONObject step=state.getJSONArray("steps").getJSONObject(i);if(step.optString("state").equals("effect_running"))step.put("state","uncertain");}
                 state.put("state","paused");AgentFiles.save(file,state);
@@ -149,7 +164,7 @@ final class AgentTasks {
                     JSONObject state=AgentFiles.read(file);String id=state.getString("id"),status=state.optString("state");
                     if(!state.optBoolean("auto_resume")||!"local3".equals(state.optString("transport"))
                         ||running.contains(id)||!Arrays.asList("running","paused","ready").contains(status))continue;
-                    validate(state.getJSONArray("steps"));
+                    validate(state.getJSONArray("steps"),state.optBoolean("draft_batch"));
                     if(!recoverState(state)){state.put("state","paused").put("error","Reprise arrêtée sur une écriture incertaine ou une vérification échouée");AgentFiles.save(file,state);continue;}
                     AgentFiles.save(file,state);start(app,file,state,false,true);
                 }catch(Exception error){AgentLog.add(app,"workflow","Reprise à vérifier : "+error.getClass().getSimpleName());}
@@ -158,12 +173,28 @@ final class AgentTasks {
     }
     private static void start(Context c,File file,JSONObject state,boolean local2,boolean local3)throws Exception{
         if(!(local3?Local3Client.get(c).enabled():local2?Local2Client.get(c).enabled():AgentClient.get(c).isEnabled())||!(local3?Local3Client.get(c).autonomousAllowed():AgentClient.get(c).isAutonomous()))throw new Exception("Active le canal MCP demandé et le mode autonome pour une tâche à étapes.");
-        String id=state.getString("id");if(!running.add(id))return;active.put(id,true);state.put("state","running").put("transport",local3?"local3":local2?"local2":"render");AgentFiles.save(file,state);WorkspaceCommands.IO.execute(()->new Runner(c,file,id,local2,local3).next());
+        String id=state.getString("id");if(!running.add(id))return;active.put(id,true);state.put("state","running").put("transport",local3?"local3":local2?"local2":"render");
+        if(state.optBoolean("draft_batch"))state.put("started_ms",state.optLong("started_ms",System.currentTimeMillis())).remove("ended_ms");
+        AgentFiles.save(file,state);WorkspaceCommands.IO.execute(()->new Runner(c,file,id,local2,local3).next());
     }
     private static JSONObject summary(JSONObject state,int offset)throws Exception{
         JSONArray rows=state.getJSONArray("steps"),page=new JSONArray();if(offset<0||offset>rows.length())throw new Exception("Pagination invalide.");int done=0;
         for(int i=0;i<rows.length();i++){JSONObject row=rows.getJSONObject(i);if(row.optString("state").equals("done"))done++;if(i>=offset&&i<offset+10){JSONObject shown=new JSONObject().put("id",row.getString("id")).put("state",row.getString("state"));if(row.has("error"))shown.put("error",row.get("error"));if(row.has("result")){String result=row.get("result").toString();shown.put("result_excerpt",result.length()>900?result.substring(0,900):result).put("result_truncated",result.length()>900);}page.put(shown);}}
-        return new JSONObject().put("auto_resume",state.optBoolean("auto_resume",false)).put("ok",!state.optString("state").equals("failed")).put("id",state.getString("id")).put("state",state.getString("state")).put("completed",done).put("total",rows.length()).put("steps",page).put("next_offset",offset+10<rows.length()?offset+10:-1);
+        JSONObject result=new JSONObject().put("auto_resume",state.optBoolean("auto_resume",false)).put("ok",!state.optString("state").equals("failed")).put("id",state.getString("id")).put("state",state.getString("state")).put("completed",done).put("total",rows.length()).put("steps",page).put("next_offset",offset+10<rows.length()?offset+10:-1);
+        if(state.optBoolean("draft_batch")){
+            int rowsConfirmed=0;boolean all=false;
+            for(int i=0;i<rows.length();i++){
+                JSONObject step=rows.getJSONObject(i);
+                if(!"done".equals(step.optString("state")))continue;
+                String key=step.getString("id");
+                if(key.equals("draft-all-proof"))all=true;else if(key.endsWith("-proof"))rowsConfirmed++;
+            }
+            long start=state.optLong("started_ms",System.currentTimeMillis());
+            result.put("draft_batch",new JSONObject().put("local_steps",rows.length()).put("submission_commands",1)
+                .put("elapsed_ms",Math.max(0,state.optLong("ended_ms",System.currentTimeMillis())-start))
+                .put("rows_confirmed",rowsConfirmed).put("all_rows_verified_together",all).put("publication_submitted",false));
+        }
+        return result;
     }
     private static Object at(Object current,String path)throws Exception{
         for(String part:path.split("\\.")){if(current instanceof JSONObject)current=((JSONObject)current).get(part);else if(current instanceof JSONArray)current=((JSONArray)current).get(Integer.parseInt(part));else throw new Exception("Référence de résultat invalide : "+path);}return current;
@@ -193,23 +224,35 @@ final class AgentTasks {
         final Context app;final File file;final String id;final boolean local2,local3;final int epoch;
         Runner(Context c,File f,String id,boolean local2,boolean local3){app=c.getApplicationContext();file=f;this.id=id;this.local2=local2;this.local3=local3;epoch=local3?Local3Client.get(app).sessionGeneration():Local2Client.get(app).sessionGeneration();}
         boolean allowed(){try{return (local3?Local3Client.get(app).enabled()&&epoch==Local3Client.get(app).sessionGeneration():local2?Local2Client.get(app).enabled()&&epoch==Local2Client.get(app).sessionGeneration():AgentClient.get(app).isEnabled())&&(local3?Local3Client.get(app).autonomousAllowed():AgentClient.get(app).isAutonomous())&&Boolean.TRUE.equals(active.get(id));}catch(Exception e){return false;}}
-        void stop(JSONObject state,String reason){try{if(!state.optString("state").equals("cancelled"))state.put("state","paused").put("error",reason);AgentFiles.save(file,state);}catch(Exception ignored){}running.remove(id);}
+        void stop(JSONObject state,String reason){try{if(!state.optString("state").equals("cancelled"))state.put("state","paused").put("error",reason);
+            if(state.optBoolean("draft_batch"))state.put("ended_ms",System.currentTimeMillis());
+            AgentFiles.save(file,state);}catch(Exception ignored){}running.remove(id);}
         void next(){
             JSONObject state=null;try{
                 state=AgentFiles.read(file);if(!allowed()){stop(state,"MCP arrêté, mode autonome désactivé ou tâche annulée.");return;}
                 JSONArray rows=state.getJSONArray("steps");int index=0;while(index<rows.length()&&rows.getJSONObject(index).optString("state").equals("done"))index++;
-                if(index==rows.length()){state.put("state","completed");AgentFiles.save(file,state);running.remove(id);return;}
+                if(index==rows.length()){state.put("state","completed");if(state.optBoolean("draft_batch"))state.put("ended_ms",System.currentTimeMillis());AgentFiles.save(file,state);running.remove(id);return;}
                 JSONObject row=rows.getJSONObject(index);String status=row.optString("state");if(status.equals("uncertain")||status.equals("failed")||status.equals("effect_running")){stop(state,"Étape non confirmée : inspecte son résultat avant de reprendre.");return;}
                 boolean verify=status.equals("effect_done")||status.equals("verify_failed");
                 if(verify&&!row.has("verify")){row.put("state","done");AgentFiles.save(file,state);WorkspaceCommands.IO.execute(this::next);return;}
-                JSONObject source=verify?row.getJSONObject("verify"):row;JSONObject args=(JSONObject)resolve(app,source.getJSONObject("args"),state);
+                JSONObject source=verify?row.getJSONObject("verify"):row;
+                boolean draftBatch=state.optBoolean("draft_batch");
+                JSONObject args=draftBatch?source.getJSONObject("args"):(JSONObject)resolve(app,source.getJSONObject("args"),state);
+                JSONObject binding=draftBatch?rows.getJSONObject(0).optJSONObject("result"):null;
+                final String token=binding==null?"":binding.optString("page_token");
                 if(!verify){row.put("state","effect_running");AgentFiles.save(file,state);}
                 final int stepIndex=index;final boolean verifying=verify;
                 JSONObject command=new JSONObject().put("action",source.getString("action")).put("args",args);
                 java.util.concurrent.atomic.AtomicBoolean received=new java.util.concurrent.atomic.AtomicBoolean();
                 AgentClient.ResultCallback callback=new AgentClient.ResultCallback(){public boolean isLocal2(){return local2;}public boolean isLocal3(){return local3;}public boolean isActive(){return !received.get()&&allowed();}public void finish(boolean ok,String text){if(!received.compareAndSet(false,true))return;WorkspaceCommands.IO.execute(()->receipt(stepIndex,verifying,ok,text));}};
-                WorkspaceCommands.UI.post(()->{if(callback.isActive())AgentClient.get(app).executeTaskStep(command,callback);else WorkspaceCommands.IO.execute(this::next);});
-                long timeout=source.optString("action").equals("video_editor_wait")?125000L:verifying?120000L:"upload_file".equals(source.optString("action"))?180000L:
+                WorkspaceCommands.UI.post(()->{
+                    if(!callback.isActive()){WorkspaceCommands.IO.execute(this::next);return;}
+                    AgentClient client=AgentClient.get(app);
+                    if(!draftBatch){client.executeTaskStep(command,callback);return;}
+                    AgentClient.CommandHandler browser=client.controlBrowser(callback);
+                    BrowserDraftBatch.execute(browser==null?null:browser.selectedWebView(),args,token,callback);
+                });
+                long timeout=draftBatch?12000L:source.optString("action").equals("video_editor_wait")?125000L:verifying?120000L:"upload_file".equals(source.optString("action"))?180000L:
                     "wait_for_element".equals(source.optString("action"))?35000L:(TransferLimits.longOperation(source.optString("action"))||source.optString("action").equals("video_editor_subtitles_generate")||source.optString("action").equals("desktop")&&source.getJSONObject("args").optString("tool").equals("production"))?900000L:120000L;
                 WorkspaceCommands.UI.postDelayed(()->{if(received.compareAndSet(false,true))WorkspaceCommands.IO.execute(()->receipt(stepIndex,verifying,false,"Délai dépassé ("+timeout+" ms) : résultat non confirmé, aucune répétition automatique."));},timeout);
             }catch(Exception e){if(state!=null)stop(state,e.getMessage());else running.remove(id);}
@@ -238,7 +281,8 @@ final class AgentTasks {
                         WorkspaceCommands.UI.postDelayed(()->WorkspaceCommands.IO.execute(this::next),delay);return;
                     }
                 }
-                if(!verify&&!ok&&readOnly(row.getString("action"),row.getJSONObject("args"))&&row.optInt("read_attempts")<state.optInt("safe_read_retries",0)){
+                if(!verify&&!ok&&(state.optBoolean("draft_batch")?BrowserDraftBatch.readOnly(row.getJSONObject("args")):
+                    readOnly(row.getString("action"),row.getJSONObject("args")))&&row.optInt("read_attempts")<state.optInt("safe_read_retries",0)){
                     int attempts=row.optInt("read_attempts")+1;row.put("read_attempts",attempts).put("state","pending");AgentFiles.save(file,state);
                     WorkspaceCommands.UI.postDelayed(()->WorkspaceCommands.IO.execute(this::next),1000L*attempts);return;
                 }

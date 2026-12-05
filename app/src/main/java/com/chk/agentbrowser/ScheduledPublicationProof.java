@@ -86,15 +86,28 @@ final class ScheduledPublicationProof {
     }
     /** Read only; the rendered login, caption, status and time must identify the same post. */
     static String script(JSONObject p){
+        return "("+rowScript(p)+"?'DONE':'WAIT')";
+    }
+    static String batchScript(org.json.JSONArray proofs){
+        StringBuilder js=new StringBuilder("(function(){const rows=[");
+        for(int i=0;i<proofs.length();i++){
+            if(i>0)js.append(',');
+            JSONObject proof=proofs.optJSONObject(i);
+            js.append(proof==null?"null":rowScript(proof));
+        }
+        return js.append("];return JSON.stringify(rows.map((r,i)=>!r?'WAIT':"
+            +"rows.some((q,j)=>i!==j&&q&&(r===q||r.contains(q)||q.contains(r)))?'AMBIGUOUS':'DONE'));})()").toString();
+    }
+    private static String rowScript(JSONObject p){
         return "(function(){try{const p="+p.toString()+";"
-            +"if(location.origin+location.pathname.replace(/\\/+$/,'')!==p.url)return 'WAIT';"
+            +"if(location.origin+location.pathname.replace(/\\/+$/,'')!==p.url)return null;"
             +"const norm=s=>String(s||'').normalize('NFD').replace(/[\\u0300-\\u036f]/g,'').toLowerCase().replace(/\\./g,'').replace(/\\s+/g,' ').trim();"
             +"const boundary=c=>!c||!/[a-z0-9_.]/.test(c);"
             +"const has=(text,value)=>{let from=0,valueNorm=norm(value);if(!valueNorm)return false;while(true){const i=text.indexOf(valueNorm,from);"
             +"if(i<0)return false;if(boundary(text[i-1])&&boundary(text[i+valueNorm.length]))return true;from=i+1}};"
             +accountFunctions()
-            +"if(identities.length!==1||!accountOK(identities[0]))return 'WAIT';"
-            +"const rows=document.querySelectorAll(p.row_selector);if(rows.length>500)return 'WAIT';let count=0;"
+            +"if(identities.length!==1||!accountOK(identities[0]))return null;"
+            +"const rows=document.querySelectorAll(p.row_selector);if(rows.length>500)return null;let match=null;"
             +"for(const el of rows){if(!visible(el)||el.matches('html,body,main,table,tbody,ul,[role=table],[role=list],[role=grid]'))continue;"
             +"const state=Array.from(el.querySelectorAll(p.status_selector)).filter(visible);"
             +"const caption=Array.from(el.querySelectorAll(p.caption_selector)).filter(visible);"
@@ -104,10 +117,10 @@ final class ScheduledPublicationProof {
             +"const times=[date[0],...date[0].querySelectorAll('time[datetime]')];"
             +"const machine=times.filter(t=>visible(t)&&"
             +"/(?:Z|[+-]\\d{2}:?\\d{2})$/i.test(t.getAttribute('datetime')));"
-            +"if(machine.length){if(machine.length===1&&Date.parse(machine[0].getAttribute('datetime'))===p.instant)count++;continue;}"
+            +"if(machine.length){if(machine.length===1&&Date.parse(machine[0].getAttribute('datetime'))===p.instant){if(match)return null;match=el;}continue;}"
             +"const s=norm(date[0].innerText),years=s.match(/\\b[12][0-9]{3}\\b/g)||[];"
             +"if((years.length?years.every(y=>y===p.year):p.year===String(new Date().getFullYear()))"
-            +"&&p.dates.some(d=>has(s,d))&&p.times.some(t=>has(s,t)))count++;}"
-            +"return count===1?'DONE':'WAIT';}catch(e){return 'WAIT';}})()";
+            +"&&p.dates.some(d=>has(s,d))&&p.times.some(t=>has(s,t))){if(match)return null;match=el;}}"
+            +"return match;}catch(e){return null;}})()";
     }
 }

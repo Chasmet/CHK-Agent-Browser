@@ -165,9 +165,13 @@ public final class BrowserScripts {
             +"}catch(e){return JSON.stringify({ok:false,verified:false,error:e.message});}})()";
     }
 
-    public static String click(String selectorLiteral) {
+    public static String click(String selectorLiteral) {return click(selectorLiteral,null);}
+    // predicate is generated internally by BrowserSemanticSelectors, never supplied as JavaScript by the caller.
+    static String click(String selectorLiteral,String predicate) {
+        String guard=predicate==null?"":"if(!("+predicate+")(el))return 'Cible sémantique non confirmée';";
         return "(function(){try{"+finder()+highlight()+"var el=deepFind("+selectorLiteral+");if(!el)return 'Élément introuvable';"
-            +"if(el.disabled||el.getAttribute('aria-disabled')==='true'||(el.closest&&el.closest('[inert]')))return 'Élément désactivé';el.scrollIntoView({block:'center',inline:'center'});mark(el);el.click();return 'Clic effectué';"
+            +"if(el.disabled||el.getAttribute('aria-disabled')==='true'||(el.closest&&el.closest('[inert]')))return 'Élément désactivé';"
+            +guard+"el.scrollIntoView({block:'center',inline:'center'});mark(el);"+guard+"el.click();return 'Clic effectué';"
             +"}catch(e){return 'Erreur : '+e.message;}})()";
     }
     /** Inspects a live button without clicking it; disabled is not a failure. */

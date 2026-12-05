@@ -257,6 +257,12 @@ public final class BackgroundBrowser implements AgentClient.CommandHandler {
         final JSONObject parameters=args;
         if(DesktopCommands.handles(action,args)){
             if(DesktopCommands.nativeTarget(command)){DesktopCommands.execute(app,null,action,args,callback);return;}
+            JSONObject observation=BrowserAutomation.targetedObservation(action,args);
+            if(observation!=null){
+                WebView target=BrowserViewport.target(tabs,current,observation);
+                if(target==null){callback.finish(false,"Onglet demandé introuvable ; liste les onglets avant de réessayer.");return;}
+                BrowserAutomation.execute(app,target,observation,callback);return;
+            }
             JSONObject viewport=BrowserViewport.parameters(action,args);
             if(viewport!=null){
                 // An explicit ID targets the shared tab without activating a different one.
