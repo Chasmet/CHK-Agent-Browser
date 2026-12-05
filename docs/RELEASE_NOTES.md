@@ -1,3 +1,7 @@
+# CHK Browser · Raccourcis créateurs
+
+- L’accueil Web propose une deuxième rangée avec YouTube Studio, TikTok Studio et Instagram, sans retirer les raccourcis existants. Les liens s’ouvrent dans CHK, sans changer de compte ni déclencher de publication.
+
 # CHK Browser · Lots Local 3 et reçus de programmation
 
 - Local 3 peut préparer jusqu’à cinq brouillons dans un seul lot vérifié sur Android. Le journal conserve les preuves par ligne, le temps écoulé et la vérification finale du lot. Aucun envoi ni publication n’est déclenché par cette préparation.

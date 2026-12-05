@@ -32,11 +32,45 @@ final class BrowserHome {
         ImageView mic=new ImageView(a);mic.setImageResource(R.drawable.ic_mic);mic.setPadding(dp(12),dp(12),dp(12),dp(12));mic.setContentDescription("Recherche vocale");search.addView(mic,new LinearLayout.LayoutParams(dp(48),-1));mic.setOnClickListener(v->a.findViewById(R.id.voice_search).performClick());
         LinearLayout quickActions=new LinearLayout(a);LinearLayout.LayoutParams ap=new LinearLayout.LayoutParams(-1,dp(58));ap.topMargin=dp(8);content.addView(quickActions,ap);
         TextView history=flat("◷  Historique",14,MobileUi.TEXT),favorites=flat("☆  Favoris",14,MobileUi.TEXT);for(TextView v:new TextView[]{history,favorites}){v.setGravity(Gravity.CENTER);v.setBackground(MobileUi.bg(a,0xff292c35));LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,dp(44),1);lp.setMargins(dp(3),dp(4),dp(3),dp(4));quickActions.addView(v,lp);}history.setOnClickListener(v->showStored("history"));favorites.setOnClickListener(v->showStored("favorites"));
-        String[] names={"Google","YouTube","ChatGPT","GitHub"},urls={"https://www.google.com","https://www.youtube.com","https://chatgpt.com","https://github.com"};int[] siteIcons={R.drawable.site_google,R.drawable.site_youtube,R.drawable.site_chatgpt,R.drawable.site_github};LinearLayout quick=new LinearLayout(a);content.addView(quick);for(int i=0;i<names.length;i++){String target=urls[i];LinearLayout cell=MobileUi.column(a);cell.setGravity(Gravity.CENTER);quick.addView(cell,new LinearLayout.LayoutParams(0,dp(92),1));ImageView icon=new ImageView(a);icon.setImageResource(siteIcons[i]);icon.setScaleType(ImageView.ScaleType.FIT_CENTER);icon.setPadding(dp(10),dp(10),dp(10),dp(10));icon.setBackground(MobileUi.bg(a,0xff262930));cell.addView(icon,new LinearLayout.LayoutParams(dp(56),dp(54)));TextView label=flat(names[i],12,MobileUi.TEXT);label.setGravity(Gravity.CENTER);cell.addView(label);cell.setOnClickListener(v->{if(target.equals(urls[0]))revealWeb();navigate.open(target);});}
+        LinearLayout quick=shortcutRow(content);
+        shortcut(quick,"Google","https://www.google.com",R.drawable.site_google,true);
+        shortcut(quick,"YouTube","https://www.youtube.com",R.drawable.site_youtube,false);
+        shortcut(quick,"ChatGPT","https://chatgpt.com",R.drawable.site_chatgpt,false);
+        shortcut(quick,"GitHub","https://github.com",R.drawable.site_github,false);
+        LinearLayout creators=shortcutRow(content);
+        shortcut(creators,"YouTube Studio","https://studio.youtube.com/",R.drawable.site_youtube_studio,false);
+        shortcut(creators,"TikTok Studio","https://www.tiktok.com/tiktokstudio",R.drawable.site_tiktok_studio,false);
+        shortcut(creators,"Instagram","https://www.instagram.com/",R.drawable.site_instagram,false);
         JSONArray entries=store.get("history");ArrayList<JSONObject> unique=new ArrayList<>();Set<String> seen=new HashSet<>();for(int i=0;i<entries.length()&&unique.size()<4;i++){JSONObject item=entries.optJSONObject(i);if(item!=null&&!isHome(item.optString("url"))&&seen.add(item.optString("url")))unique.add(item);}
         if(!unique.isEmpty()){section(content,"Reprendre la navigation");for(int i=0;i<unique.size();i+=2){LinearLayout row=new LinearLayout(a);content.addView(row);for(int j=i;j<i+2&&j<unique.size();j++)historyCard(row,unique.get(j));if(i+1==unique.size())row.addView(new View(a),new LinearLayout.LayoutParams(0,1,1));}}
         JSONArray pinned=store.get("favorites");if(pinned.length()>0){section(content,"Tes favoris");for(int i=0;i<Math.min(3,pinned.length());i++){JSONObject item=pinned.optJSONObject(i);if(item!=null)link(content,"☆  "+displayTitle(item),item.optString("url"));}}
         section(content,"À découvrir");discovery(content,"Explorer l’univers","Images et découvertes · NASA","https://www.nasa.gov/images/","✦");discovery(content,"Actualités et recherches","Ouvrir Google Actualités","https://news.google.com/","▤");
+    }
+    private LinearLayout shortcutRow(LinearLayout parent){
+        LinearLayout row=new LinearLayout(a);
+        parent.addView(row,new LinearLayout.LayoutParams(-1,-2));
+        return row;
+    }
+    private void shortcut(LinearLayout row,String name,String url,int graphic,boolean showGoogle){
+        LinearLayout cell=MobileUi.column(a);
+        cell.setGravity(Gravity.CENTER);
+        cell.setMinimumHeight(dp(92));
+        cell.setPadding(0,dp(4),0,dp(4));
+        cell.setContentDescription(name);
+        cell.setFocusable(true);
+        row.addView(cell,new LinearLayout.LayoutParams(0,-2,1));
+        ImageView icon=new ImageView(a);
+        icon.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        icon.setImageResource(graphic);
+        icon.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        icon.setPadding(dp(10),dp(10),dp(10),dp(10));
+        icon.setBackground(MobileUi.bg(a,0xff262930));
+        cell.addView(icon,new LinearLayout.LayoutParams(dp(56),dp(54)));
+        TextView label=flat(name,12,MobileUi.TEXT);
+        label.setGravity(Gravity.CENTER);
+        label.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        cell.addView(label,new LinearLayout.LayoutParams(-1,-2));
+        cell.setOnClickListener(v->{if(showGoogle)revealWeb();navigate.open(url);});
     }
     private void section(LinearLayout content,String title){TextView t=flat(title,17,MobileUi.TEXT);t.setTypeface(null,Typeface.BOLD);content.addView(t);}
     private void discovery(LinearLayout parent,String title,String subtitle,String url,String icon){LinearLayout row=new LinearLayout(a);row.setGravity(Gravity.CENTER_VERTICAL);row.setBackground(MobileUi.bg(a,0xff272a32));LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,dp(82));lp.bottomMargin=dp(8);parent.addView(row,lp);TextView art=flat(icon,38,0xffa8b7ff);art.setGravity(Gravity.CENTER);row.addView(art,new LinearLayout.LayoutParams(dp(66),-1));LinearLayout text=MobileUi.column(a);row.addView(text,new LinearLayout.LayoutParams(0,-2,1));text.addView(flat(title,15,MobileUi.TEXT));text.addView(flat(subtitle,12,0xffbdc1c6));row.setOnClickListener(v->navigate.open(url));}
