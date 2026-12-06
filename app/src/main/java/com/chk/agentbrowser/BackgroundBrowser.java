@@ -144,7 +144,9 @@ public final class BackgroundBrowser implements AgentClient.CommandHandler {
                 return deliverPendingUpload(view,callback);
             }
         });
+        GeminiGifDownload.install(app,web);
         web.setDownloadListener((url,userAgent,disposition,mime,length)->{
+            if(GeminiGifDownload.receivePending(app,web,url,mime,disposition,length))return;
             AgentClient.ResultCallback cb=pendingDownloadCallback;
             if(cb==null||pendingDownloadWeb!=web||!cb.isActive())return;
             pendingDownloadCallback=null;pendingDownloadWeb=null;
@@ -427,6 +429,7 @@ public final class BackgroundBrowser implements AgentClient.CommandHandler {
             if(!cb.isActive())return;
             String url=jsResult(raw);
             if(!url.isEmpty()){downloadResolved(web,url,args.optString("mime_type",""),args,cb);return;}
+            if(GeminiGifDownload.arm(app,web,selector,args,cb))return;
             // JS-driven download buttons have no href: arm one explicit user-requested click.
             if(pendingDownloadCallback!=null){cb.finish(false,"Un autre téléchargement est déjà attendu.");return;}
             pendingDownloadCallback=cb;pendingDownloadWeb=web;

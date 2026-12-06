@@ -321,7 +321,17 @@ public class MainActivity extends Activity {
                 }catch(Exception e){androidPicker.run();return true;}
             }
         });
+        GeminiGifDownload.install(this,web);
         web.setDownloadListener((url,userAgent,contentDisposition,mimeType,length)->{
+            if(GeminiGifDownload.receivePending(this,web,url,mimeType,contentDisposition,length))return;
+            if(GeminiGifDownload.accepts(web.getUrl(),url,mimeType,contentDisposition)){
+                new AgentDialog.Builder(this).setTitle("Télécharger le GIF Gemini ?")
+                    .setMessage("Enregistrer ce GIF dans Fichiers > Téléchargements ?")
+                    .setNegativeButton("Annuler",null)
+                    .setPositiveButton("Télécharger",(d,w)->GeminiGifDownload.start(this,web,url,length,new JSONObject(),(ok,message)->
+                        toast(ok?"GIF enregistré dans Fichiers > Téléchargements.":message))).show();
+                return;
+            }
             if(!BrowserPolicy.webUrl(url)){toast("Adresse de téléchargement HTTP ou HTTPS requise");return;}
             new AgentDialog.Builder(this).setTitle("Télécharger ce fichier ?")
                 .setMessage("Enregistrer dans les téléchargements de l'application ?")
@@ -902,7 +912,10 @@ public class MainActivity extends Activity {
         if(selector.isEmpty()){callback.finish(false,"URL ou sélecteur de téléchargement requis.");return;}
         web.evaluateJavascript(BrowserScripts.linkUrl(JSONObject.quote(selector)),raw->{
             String url=fromJavascript(raw);
-            if(url==null||url.isEmpty()){callback.finish(false,"Lien de téléchargement introuvable.");return;}
+            if(url==null||url.isEmpty()){
+                if(GeminiGifDownload.arm(this,web,selector,args,callback))return;
+                callback.finish(false,"Lien de téléchargement introuvable.");return;
+            }
             downloadResolved(web,url,args.optString("mime_type",""),args,callback);
         });
     }

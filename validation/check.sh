@@ -8,6 +8,7 @@ java -cp "$task_tmp" ScriptChecks "$task_tmp"
 node validation/browser-checks.cjs "$task_tmp"
 node --check app/src/main/assets/agent_keyboard.js
 node validation/keyboard-checks.cjs
+node validation/gemini_gif_download_test.js
 node --check app/src/main/assets/agent_vision.js
 node validation/vision-checks.cjs
 
