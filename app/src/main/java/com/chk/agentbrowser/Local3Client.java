@@ -439,11 +439,18 @@ public final class Local3Client {
                         nextCapabilitySync=clock+21600000L;
                     }catch(Exception e){capabilityStatus="Serveur à mettre à jour : "+safe(e);}
                 }
-                JSONObject reply=request("GET","/api/agent/"+id+"/poll",null,secret);
+                // The same executor journals completed actions. Never hold it in a
+                // long poll while a result from the browser might be ready to send.
+                boolean waitForTask=inFlight.isEmpty();
+                String pollRoute="/api/agent/"+id+"/poll"+(waitForTask?"?wait_ms=5500":"");
+                JSONObject reply=request("GET",pollRoute,null,secret);
                 if(session!=generation||!running||!enabled())return;
                 lastContact=android.os.SystemClock.elapsedRealtime();
                 status="Connecté au serveur local · Android disponible";errors=0;
                 JSONObject task=reply.optJSONObject("task");
+                // A compatible server has already waited for new work. Legacy
+                // servers ignore the query and keep their usual idle/burst delay.
+                if(task==null&&waitForTask&&reply.optBoolean("wait_supported",false))delay=0;
                 if(task!=null){
                     String taskId=task.getString("id");
                     if(!taskId.matches("[a-f0-9-]{36}"))throw new java.io.IOException("Identifiant de tâche incorrect");

@@ -1,3 +1,9 @@
+# CHK Browser · Clics et formulaires Local 3
+
+- CHK vérifie plus tôt la destination d’un clic si la navigation interrompt la réponse de la page. La vérification peut se poursuivre sans envoyer un second clic.
+- Le navigateur reconnaît les libellés associés aux cases et aux boutons radio, et peut vérifier quelle option est décochée.
+- Avec le moteur Windows 1.1.9, le téléphone peut recevoir une commande dès son arrivée. Les versions précédentes du moteur restent compatibles.
+
 # CHK Browser · Raccourcis créateurs
 
 - L’accueil Web propose une deuxième rangée avec YouTube Studio, TikTok Studio et Instagram, sans retirer les raccourcis existants. Les liens s’ouvrent dans CHK, sans changer de compte ni déclencher de publication.
