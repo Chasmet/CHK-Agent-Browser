@@ -33,6 +33,56 @@ public final class Local3RecoveryTest {
         try{assertTrue(done.await(3,TimeUnit.SECONDS));JSONObject value=new JSONObject(result.get());assertTrue(value.isNull("action_sent"));assertFalse(value.getBoolean("outcome_confirmed"));assertFalse(value.getBoolean("retry_command"));assertTrue("Independent proof reads are allowed",calls.get()>=2);assertEquals("A lost acknowledgement must never dispatch a second click",1,clickScripts.get());}
         finally{ins.runOnMainSync(()->web.get().destroy());}
     }
+    @Test public void navigationProofArrivesBeforeClickDeadlineWithoutAcknowledgement()throws Exception{
+        assertFastNavigationProof(false);
+    }
+    @Test public void navigationReturningNullAcknowledgementStillChecksTheDestination()throws Exception{
+        assertFastNavigationProof(true);
+    }
+    private void assertFastNavigationProof(boolean returnsNull)throws Exception{
+        AtomicReference<WebView> web=new AtomicReference<>();
+        AtomicReference<ValueCallback<String>> ack=new AtomicReference<>();
+        AtomicReference<String> result=new AtomicReference<>();
+        AtomicInteger clicks=new AtomicInteger(),reads=new AtomicInteger(),completions=new AtomicInteger();
+        CountDownLatch done=new CountDownLatch(1);
+        AtomicLong sentAt=new AtomicLong(),finishedAt=new AtomicLong();
+        ins.runOnMainSync(()->{
+            WebView renderer=new WebView(ins.getTargetContext()){
+                @Override public void evaluateJavascript(String script,ValueCallback<String> callback){
+                    if(script.contains("el.click();return")){
+                        clicks.incrementAndGet();
+                        sentAt.set(android.os.SystemClock.elapsedRealtime());
+                        ack.set(callback);
+                        if(returnsNull)callback.onReceiveValue("null");
+                    }else{
+                        int read=reads.incrementAndGet();
+                        // First read is the precondition, second callback is lost in navigation.
+                        if(read==1)callback.onReceiveValue("\"WAIT\"");
+                        else if(read>=3)callback.onReceiveValue("\"DONE\"");
+                    }
+                }
+            };
+            web.set(renderer);
+            try{
+                JSONObject request=new JSONObject().put("selector","#go").put("expected_text","Saved")
+                    .put("expected_url_contains","/destination").put("timeout_ms",10000);
+                VerifiedClick.run(renderer,request,WorkspaceCommands.UI,(ok,receipt)->{
+                    finishedAt.set(android.os.SystemClock.elapsedRealtime());
+                    completions.incrementAndGet();result.set(receipt);done.countDown();
+                });
+            }catch(Exception e){throw new RuntimeException(e);}
+        });
+        try{
+            assertTrue("Confirm observed destination without waiting for the 10 s deadline",done.await(4,TimeUnit.SECONDS));
+            assertTrue(sentAt.get()>0 && finishedAt.get()-sentAt.get()<4000);
+            JSONObject receipt=new JSONObject(result.get());
+            assertEquals("completed",receipt.getString("state"));
+            assertTrue(receipt.isNull("action_sent"));assertTrue(receipt.getBoolean("outcome_confirmed"));
+            assertFalse(receipt.getBoolean("retry_command"));
+            ins.runOnMainSync(()->ack.get().onReceiveValue("\"Clic effectué\""));
+            assertEquals(1,clicks.get());assertEquals(1,completions.get());
+        }finally{ins.runOnMainSync(()->web.get().destroy());}
+    }
     @Test public void alreadySatisfiedDoesNotDispatchClick()throws Exception{
         AtomicInteger calls=new AtomicInteger();AtomicReference<WebView> web=new AtomicReference<>();AtomicReference<String> result=new AtomicReference<>();CountDownLatch done=new CountDownLatch(1);
         ins.runOnMainSync(()->{WebView w=new WebView(ins.getTargetContext()){@Override public void evaluateJavascript(String script,ValueCallback<String> cb){calls.incrementAndGet();cb.onReceiveValue("\"DONE\"");}};web.set(w);

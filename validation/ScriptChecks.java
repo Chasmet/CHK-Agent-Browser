@@ -44,6 +44,13 @@ public final class ScriptChecks {
         String fields="[{\"selector\":\"#target\",\"kind\":\"text\",\"value\":\"verified\"}]";
         java.nio.file.Files.write(root.resolve("form-fill.js"),BrowserScripts.formFields(fields,true).getBytes("UTF-8"));
         java.nio.file.Files.write(root.resolve("form-verify.js"),BrowserScripts.formFields(fields,false).getBytes("UTF-8"));
+        for (boolean checked : new boolean[]{true, false}) {
+            String choice = "[{\"selector\":\"label:Non\",\"kind\":\"check\",\"value\":" + checked + "}]";
+            for (boolean write : new boolean[]{true, false}) {
+                java.nio.file.Files.write(root.resolve("radio-" + checked + "-" + write + ".js"),
+                    BrowserScripts.formFields(choice, write).getBytes("UTF-8"));
+            }
+        }
         java.nio.file.Files.write(root.resolve("click-state.js"),
             BrowserScripts.clickState("\"#submit\"").getBytes("UTF-8"));
         java.nio.file.Files.write(root.resolve("semantic-click.js"),

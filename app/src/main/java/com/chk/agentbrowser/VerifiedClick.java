@@ -27,12 +27,14 @@ public final class VerifiedClick {
         final Handler handler;
         final long timeout;
         final Runnable expiry;
+        final Runnable observation=this::probe;
         final java.util.concurrent.atomic.AtomicBoolean done=new java.util.concurrent.atomic.AtomicBoolean();
         WebView web;
         String condition, expectedUrl;
         boolean urlOnly, attempted, acknowledged, reconciling;
         long reconcileUntil;
-        DeadlineCallback(AgentClient.ResultCallback parent,Handler handler,long timeout,boolean separateVerification){
+        int observationNumber;
+        DeadlineCallback(AgentClient.ResultCallback parent,Handler handler,long timeout){
             this.parent=parent;this.handler=handler;this.timeout=timeout;
             expiry=()->{
                 if(!isActive())return;
@@ -45,7 +47,9 @@ public final class VerifiedClick {
         }
         Object sent(){return acknowledged?Boolean.TRUE:attempted?JSONObject.NULL:Boolean.FALSE;}
         void prepare(WebView target,String proof,boolean onlyUrl,String url){
-            web=target;condition=proof;urlOnly=onlyUrl;expectedUrl=url;
+            web=target;condition=proof;expectedUrl=url;
+            // Native URL proof must also be a transition: getUrl() can lead the DOM.
+            urlOnly=onlyUrl&&(target.getUrl()==null||!target.getUrl().contains(url));
         }
         void attempting(){
             if(attempted)return;
@@ -59,34 +63,45 @@ public final class VerifiedClick {
             if(!isActive()||reconciling)return;
             reconciling=true;
             reconcileUntil=SystemClock.elapsedRealtime()+Math.min(9000L,timeout);
-            probe();
+            scheduleObservation(0);
+        }
+        void scheduleObservation(long delay){
+            handler.removeCallbacks(observation);
+            handler.postDelayed(observation,delay);
         }
         void probe(){
             if(!isActive())return;
-            if(web==null||!BrowserWebState.alive(web)||SystemClock.elapsedRealtime()>reconcileUntil){
+            if(web==null||!BrowserWebState.alive(web)||(reconciling&&SystemClock.elapsedRealtime()>reconcileUntil)){
                 finish(false,result("timed_out",sent(),false,
                     "Action possiblement exécutée, mais aucun résultat observé. Ne pas répéter ; inspecter la page."));
                 return;
             }
             // For an URL-only condition the Android WebView URL remains observable
             // even if the JavaScript callback is lost during a navigation.
-            if(urlOnly&&expectedUrl!=null&&web.getUrl()!=null&&web.getUrl().contains(expectedUrl)){
+            if((!acknowledged||reconciling)&&urlOnly&&expectedUrl!=null&&web.getUrl()!=null&&web.getUrl().contains(expectedUrl)){
                 finish(true,result("completed",sent(),true,
                     "URL attendue observée après clic incertain, sans deuxième clic."));
                 return;
             }
+            // A renderer transition may also discard the observation callback. Arm the
+            // next read before sending this one, keeping a single pending timer.
+            final int currentObservation=++observationNumber;
+            scheduleObservation(650L);
             try{
                 web.evaluateJavascript(condition,raw->{
                     if(!isActive())return;
-                    if("DONE".equals(value(raw))){
-                        finish(true,result("completed",sent(),true,
-                            "Condition réelle retrouvée après expiration JavaScript, sans répéter le clic."));
+                    String state=value(raw);
+                    if("DONE".equals(state)){
+                        finish(true,result("completed",sent(),true,acknowledged
+                            ?"Clic confirmé : condition devenue vraie après un seul clic."
+                            :"Condition observée après envoi, sans deuxième clic."));
+                    }else if("WAIT".equals(state)&&!reconciling&&currentObservation==observationNumber){
+                        scheduleObservation(150L);
                     }
                 });
             }catch(RuntimeException ignored){
-                // The renderer may be changing. Only the following observation decides.
+                // Keep the scheduled read when the renderer is changing.
             }
-            handler.postDelayed(this::probe,650L);
         }
         public boolean isActive(){return !done.get()&&parent.isActive();}
         public boolean isLocal2(){return parent.isLocal2();}
@@ -95,6 +110,7 @@ public final class VerifiedClick {
         public void finish(boolean ok,String text){
             if(!done.compareAndSet(false,true))return;
             handler.removeCallbacks(expiry);
+            handler.removeCallbacks(observation);
             parent.finish(ok,text);
         }
     }
@@ -110,14 +126,13 @@ public final class VerifiedClick {
 
     static void run(WebView web,JSONObject args,Handler handler,
                     AgentClient.ResultCallback parent,String observedCondition) {
-        AgentClient.ResultCallback callback;
+        AgentClient.ResultCallback lease;
         boolean wait=args.optBoolean("wait_until_enabled",false);
         long budget=Math.max(800L,Math.min(25000L,args.optLong("timeout_ms",wait?20000L:10000L)));
-        try { callback=AgentControl.lease(web,false,parent,Math.min(60000L,budget*(wait?2:1)+Math.min(9000L,budget)+3000L)); } catch(Exception e){parent.finish(false,e.getMessage());return;}
-        callback=new DeadlineCallback(callback,handler,budget,wait);
-        runBounded(web,args,handler,callback,observedCondition);
+        try { lease=AgentControl.lease(web,false,parent,Math.min(60000L,budget*(wait?2:1)+Math.min(9000L,budget)+3000L)); } catch(Exception e){parent.finish(false,e.getMessage());return;}
+        runBounded(web,args,handler,new DeadlineCallback(lease,handler,budget),observedCondition);
     }
-    private static void runBounded(WebView web,JSONObject args,Handler handler,AgentClient.ResultCallback callback,String observedCondition) {
+    private static void runBounded(WebView web,JSONObject args,Handler handler,DeadlineCallback callback,String observedCondition) {
         if(web == null) { callback.finish(false, "Aucune page active."); return; }
         final String selector=args.optString("selector", "");
         final String expectedSelector=args.optString("expected_selector", "");
@@ -142,7 +157,7 @@ public final class VerifiedClick {
         final long timeout=Math.max(800L,Math.min(25000L,args.optLong("timeout_ms",waitEnabled?20000L:10000L)));
         final String condition=observedCondition!=null?observedCondition:BrowserScripts.condition(JSONObject.quote(expectedSelector),
                 JSONObject.quote(expectedText),JSONObject.quote(expectedUrl));
-        if(callback instanceof DeadlineCallback)((DeadlineCallback)callback).prepare(web,condition,
+        callback.prepare(web,condition,
             observedCondition==null&&!expectedUrl.isEmpty()&&expectedSelector.isEmpty()&&expectedText.isEmpty(),expectedUrl);
         final long start=SystemClock.elapsedRealtime();
         final String originalUrl=web.getUrl()==null?"":web.getUrl();
@@ -174,7 +189,7 @@ public final class VerifiedClick {
                 }
                 // A delayed site response may have completed since the timeout.
                 // Recheck the postcondition, never dispatch another click.
-                if(callback instanceof DeadlineCallback)((DeadlineCallback)callback).attempting();
+                callback.attempting();
                 web.evaluateJavascript(condition,raw->{
                     if(!callback.isActive())return;
                     boolean done="DONE".equals(value(raw));
@@ -199,14 +214,12 @@ public final class VerifiedClick {
                 if(!"WAIT".equals(state)){
                     callback.finish(false,"État avant le clic non vérifiable : "+state);return;
                 }
-                if(!waitEnabled){clickOnce(web,selector,condition,handler,callback,
-                        start,timeout,receipts,receiptId,fingerprint,semanticGuard);return;}
+                if(!waitEnabled){clickOnce(web,selector,callback,receipts,receiptId,fingerprint,semanticGuard);return;}
                 web.evaluateJavascript(BrowserScripts.clickState(JSONObject.quote(selector)),raw->{
                     if(!callback.isActive()||!BrowserWebState.alive(web))return;
                     String status=value(raw);
                     if("READY".equals(status)){
-                        clickOnce(web,selector,condition,handler,callback,
-                                start,timeout,receipts,receiptId,fingerprint,semanticGuard);
+                        clickOnce(web,selector,callback,receipts,receiptId,fingerprint,semanticGuard);
                     }else if("WAIT".equals(status)||"MISSING".equals(status)){
                         if(SystemClock.elapsedRealtime()-start>=timeout)
                             callback.finish(false,"Bouton toujours désactivé/absent après attente ; aucun clic envoyé.");
@@ -218,18 +231,20 @@ public final class VerifiedClick {
         handler.post(waitButton[0]);
     }
 
-    private static void clickOnce(WebView web,String selector,String condition,Handler handler,
-                                  AgentClient.ResultCallback callback,long start,long timeout,
+    private static void clickOnce(WebView web,String selector,DeadlineCallback callback,
                                   SharedPreferences receipts,String receiptId,String fingerprint,String semanticGuard){
         if(!callback.isActive()||!BrowserWebState.alive(web))return;
         // Fail closed if Android is interrupted between dispatch and confirmation.
         if(receipts!=null && !receipts.edit().putString(receiptId,fingerprint).commit()){
             callback.finish(false,"Journal d'idempotence indisponible : aucun clic envoyé.");return;
         }
-        if(callback instanceof DeadlineCallback)((DeadlineCallback)callback).attempting();
-        final long clickedAt=SystemClock.elapsedRealtime();
+        callback.attempting();
+        // Following a link can destroy the old JS context (and its click callback).
+        // Observe the destination independently; never dispatch the click again.
+        callback.scheduleObservation(150L);
         web.evaluateJavascript(BrowserScripts.click(JSONObject.quote(selector),semanticGuard),raw->{
             if(!callback.isActive())return;
+            if(raw==null||"null".equals(raw))return; // No acknowledgement during navigation.
             String clicked=value(raw);
             if(!"Clic effectué".equals(clicked)){
                 if(receipts!=null && ("Élément désactivé".equals(clicked)||
@@ -237,28 +252,8 @@ public final class VerifiedClick {
                     receipts.edit().remove(receiptId).commit();
                 callback.finish(false,"Aucun clic confirmé : "+clicked);return;
             }
-            if(callback instanceof DeadlineCallback)((DeadlineCallback)callback).acknowledged=true;
-            final Runnable[] verify=new Runnable[1];
-            verify[0]=()->{
-                if(!callback.isActive()||!BrowserWebState.alive(web))return;
-                try{
-                    web.evaluateJavascript(condition,after->{
-                        if(!callback.isActive())return;
-                        String state=value(after);
-                        if("DONE".equals(state)){
-                            callback.finish(true,result("completed",true,true,"Clic confirmé : condition devenue vraie après un seul clic."));
-                        }else if(!"WAIT".equals(state)||
-                                SystemClock.elapsedRealtime()-clickedAt>=timeout){
-                            if(callback instanceof DeadlineCallback)((DeadlineCallback)callback).reconcile();
-                            else callback.finish(false,"Résultat non confirmé ("+state+"). Ne pas répéter.");
-                        }else handler.postDelayed(verify[0],150L);
-                    });
-                }catch(RuntimeException e){
-                    if(callback instanceof DeadlineCallback)((DeadlineCallback)callback).reconcile();
-                    else callback.finish(false,"Page interrompue après clic : ne pas répéter.");
-                }
-            };
-            handler.post(verify[0]);
+            callback.acknowledged=true;
+            callback.scheduleObservation(0);
         });
     }
 }

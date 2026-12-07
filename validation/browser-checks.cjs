@@ -38,6 +38,42 @@ const check={tagName:'INPUT',type:'checkbox',checked:false,getAttribute:()=>null
 assert.equal(vm.runInNewContext(fs.readFileSync(root+'/check.js','utf8'),{document:{querySelector:s=>s==='#check'?check:null}}),'État confirmé');
 assert.equal(check.checked,true);
 
+// Selecting a labelled native or ARIA radio must identify the visible option
+// and emit one click. A read of its unselected state has no side effects.
+for (const native of [true, false]) {
+  const document = {};
+  const labels = {yes: {textContent: 'Oui'}, no: {textContent: 'Non'}};
+  let selected = 'yes', clicks = 0;
+  const controls = Object.keys(labels).map(id => {
+    const el = {
+      tagName: native ? 'INPUT' : 'DIV', type: native ? 'radio' : '', name: 'ads',
+      isConnected: true, labels: native ? [labels[id]] : [],
+      getAttribute(key) {
+        if (native) return null;
+        return {role: 'radio', 'aria-labelledby': id, 'aria-checked': String(selected === id)}[key] ?? null;
+      },
+      getClientRects: () => [{}], getRootNode: () => document,
+      click() { selected = id; clicks++; }
+    };
+    if (native) Object.defineProperty(el, 'checked', {get: () => selected === id});
+    return el;
+  });
+  document.querySelectorAll = selector => {
+    if (selector.startsWith('#')) return [labels[selector.slice(1)]];
+    return selector === '*' || selector.includes(native ? 'input' : '[role=radio]') ? controls : [];
+  };
+  const run = (checked, write) => JSON.parse(vm.runInNewContext(
+    fs.readFileSync(root + '/radio-' + checked + '-' + write + '.js', 'utf8'),
+    {document, CSS: {escape: x => x}}));
+  assert.equal(run(false, false).verified, true);
+  assert.equal(run(true, true).verified, true);
+  assert.equal(run(true, true).verified, true);
+  assert.equal(run(false, true).verified, false);
+  assert.equal(selected, 'no');
+  assert.equal(clicks, 1);
+}
+console.log('PASS: native label and ARIA radio selection and read-only state verification');
+
 const fileEl={files:[{name:'logo.png',size:1234},{name:'banner.jpg',size:5678}]};
 const fileInfo=JSON.parse(vm.runInNewContext(fs.readFileSync(root+'/file.js','utf8'),{document:{querySelector:s=>s==='#file'?fileEl:null}}));
 assert.equal(fileInfo.ok,true);assert.equal(fileInfo.count,2);assert.deepEqual(Array.from(fileInfo.names),['logo.png','banner.jpg']);
@@ -151,7 +187,14 @@ richDoc.execCommand=()=>{richField.textContent='ancien';richField.innerText='anc
 assert.equal(vm.runInNewContext(richScript,{document:richDoc,Event}), 'Saisie riche non confirmée');
 const submit={disabled:true,getAttribute:()=>null,closest:()=>null};
 const clickDoc={querySelector:s=>s==='#submit'?submit:null,querySelectorAll:()=>[]};
+let rootScans=0;
+clickDoc.querySelectorAll=()=>{rootScans++;return [];};
 assert.equal(vm.runInNewContext(clickState,{document:clickDoc}),'WAIT');
+assert.equal(rootScans,0,'A direct CSS hit must not traverse every element of the page');
+const shadow={querySelector:s=>s==='#submit'?submit:null,querySelectorAll:()=>[]};
+const shadowHost={tagName:'SECTION',shadowRoot:shadow};
+const shadowDoc={querySelector:()=>null,querySelectorAll:s=>s==='*'?[shadowHost]:[]};
+assert.equal(vm.runInNewContext(clickState,{document:shadowDoc}),'WAIT');
 submit.disabled=false;
 assert.equal(vm.runInNewContext(clickState,{document:clickDoc}),'READY');
 submit.getAttribute=key=>key==='aria-disabled'?'true':null;
