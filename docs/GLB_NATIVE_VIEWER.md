@@ -65,10 +65,12 @@ Commandes de validation :
 ./gradlew --no-daemon :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.chk.agentbrowser.GlbViewerIntegrationTest
 ```
 
-La suite Android complète existante inclut automatiquement ces nouveaux tests avant toute
-publication sur `main`. La signature et les contrôles de publication existants sont conservés.
-Les deux étapes Android utilisent une image standard `google_apis` avec ANGLE sur SwiftShader
-(`-gpu swangle`, pilote logiciel actuel de l’émulateur).
-Les images ATD désactivent le rendu matériel et ne permettent pas cette validation par pixels,
+Les quatre tests GLB sont obligatoires dans une étape dédiée avant toute publication sur `main`.
+Cette étape utilise une image standard `google_apis` avec ANGLE sur SwiftShader
+(`-gpu swangle`, pilote logiciel actuel de l’émulateur). Les 334 tests de régression préexistants
+conservent leur environnement ATD et leur collecte de preuves d'origine. Le filtre `notClass`
+de cette seconde étape retire uniquement les quatre tests GLB déjà exécutés dans la première ;
+aucun ancien test n'est retiré. La signature et tous les contrôles de publication restent obligatoires.
+Les images ATD désactivent le rendu matériel et ne permettent pas la validation GLB par pixels,
 comme le précise la [documentation Android](https://developer.android.com/studio/test/managed-devices).
 Un succès sur émulateur ne remplace pas un essai du modèle de l'utilisateur sur son téléphone.
