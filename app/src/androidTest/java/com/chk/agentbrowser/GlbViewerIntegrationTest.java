@@ -20,6 +20,7 @@ import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.lang.reflect.Field;
+import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
@@ -319,6 +320,13 @@ public final class GlbViewerIntegrationTest {
                         com.google.android.filament.View view = (com.google.android.filament.View) field(renderer, "view");
                         com.google.android.filament.Viewport viewport = view.getViewport();
                         detail.put("viewport", new JSONArray().put(viewport.left).put(viewport.bottom).put(viewport.width).put(viewport.height));
+                        detail.put("postProcessing", view.isPostProcessingEnabled()).put("visibleLayers", view.getVisibleLayers());
+                        com.google.android.filament.Camera camera = (com.google.android.filament.Camera) field(renderer, "camera");
+                        detail.put("cameraModelMatrix", doubleArray(camera.getModelMatrix(new double[16])));
+                        detail.put("cameraViewMatrix", doubleArray(camera.getViewMatrix(new double[16])));
+                        detail.put("cameraProjectionMatrix", doubleArray(camera.getProjectionMatrix(new double[16])));
+                        com.google.android.filament.Renderer gpu = (com.google.android.filament.Renderer) field(renderer, "renderer");
+                        detail.put("clearColor", doubleArray(gpu.getClearOptions().clearColor)).put("clearEnabled", gpu.getClearOptions().clear);
                         com.google.android.filament.Engine engine = (com.google.android.filament.Engine) field(renderer, "engine");
                         com.google.android.filament.gltfio.FilamentAsset asset = (com.google.android.filament.gltfio.FilamentAsset) field(renderer, "asset");
                         com.google.android.filament.TransformManager transforms = engine.getTransformManager();
@@ -350,8 +358,16 @@ public final class GlbViewerIntegrationTest {
                     screen.compress(Bitmap.CompressFormat.PNG, 100, out);
                 } finally { screen.recycle(); }
             }
+            // Preserve the actual screen first. Diagnostics run only after the displayed-pixel
+            // check failed, and neither diagnostic image can satisfy or weaken that assertion.
+            File nativeImage = null, nativeNoPostImage = null;
+            if ("failed".equals(outcome)) {
+                nativeImage = captureNativeProof(viewer, cache, base, detail, false);
+                nativeNoPostImage = captureNativeProof(viewer, cache, base, detail, true);
+            }
             File json = new File(cache, base + ".json");
             write(json, detail.toString(2).getBytes(StandardCharsets.UTF_8));
+            android.util.Log.i("CHKGlbTest", detail.toString());
             File fixture = new File(cache, base + ".glb");
             String path = viewer.getIntent().getStringExtra("path");
             try (InputStream input = path == null
@@ -368,8 +384,8 @@ public final class GlbViewerIntegrationTest {
             if (!exported.getAbsolutePath().matches("/[A-Za-z0-9_./-]+"))
                 throw new java.io.IOException("Unexpected proof export path");
             shell("mkdir -p /data/local/tmp/chk-glb-proof");
-            for (File source : new File[]{image, screenImage, json, fixture}) {
-                if (!source.isFile()) continue;
+            for (File source : new File[]{image, screenImage, json, fixture, nativeImage, nativeNoPostImage}) {
+                if (source == null || !source.isFile()) continue;
                 File externalCopy = new File(exported, source.getName());
                 try (InputStream in = new FileInputStream(source);
                      FileOutputStream out = new FileOutputStream(externalCopy)) { copy(in, out); }
@@ -380,12 +396,107 @@ public final class GlbViewerIntegrationTest {
                     throw new java.io.IOException("Proof copy not verified: " + source.getName()
                         + ", expected=" + source.length() + ", actual=" + actualBytes);
             }
-            android.util.Log.i("CHKGlbTest", detail.toString());
             return "proof=" + base + ", RGB=" + detail.opt("minRGB") + ".." + detail.opt("maxRGB")
                 + ", center=" + detail.optString("centerARGB") + ", export=verified";
         } catch (Exception problem) {
             android.util.Log.e("CHKGlbTest", "Proof export failed", problem);
             return "proof export failed: " + problem;
+        }
+    }
+
+    /** Read the real framebuffer to distinguish rendering from SurfaceFlinger/PixelCopy failures. */
+    private File captureNativeProof(GlbViewerActivity viewer, File cache, String base,
+                                    JSONObject detail, boolean disablePostProcessing) {
+        String key = disablePostProcessing ? "nativeWithoutPostProcessing" : "nativeFramebuffer";
+        AtomicReference<GlbRenderer> owner = new AtomicReference<>();
+        AtomicReference<com.google.android.filament.Renderer> gpu = new AtomicReference<>();
+        AtomicReference<com.google.android.filament.View> view = new AtomicReference<>();
+        AtomicReference<com.google.android.filament.SwapChain> swapChain = new AtomicReference<>();
+        AtomicReference<ByteBuffer> bytes = new AtomicReference<>();
+        AtomicReference<Throwable> problem = new AtomicReference<>();
+        AtomicInteger width = new AtomicInteger(), height = new AtomicInteger();
+        AtomicBoolean wasResumed = new AtomicBoolean(), hadPostProcessing = new AtomicBoolean();
+        AtomicBoolean initialized = new AtomicBoolean(), submitted = new AtomicBoolean();
+        CountDownLatch copied = new CountDownLatch(1);
+        try {
+            instrumentation.runOnMainSync(() -> {
+                try {
+                    owner.set((GlbRenderer) field(viewer, "renderer"));
+                    if (owner.get() == null) throw new IllegalStateException("No native renderer");
+                    gpu.set((com.google.android.filament.Renderer) field(owner.get(), "renderer"));
+                    view.set((com.google.android.filament.View) field(owner.get(), "view"));
+                    swapChain.set((com.google.android.filament.SwapChain) field(owner.get(), "swapChain"));
+                    wasResumed.set((Boolean) field(owner.get(), "resumed"));
+                    hadPostProcessing.set(view.get().isPostProcessingEnabled());
+                    com.google.android.filament.Viewport viewport = view.get().getViewport();
+                    width.set(viewport.width); height.set(viewport.height);
+                    if (width.get() <= 0 || height.get() <= 0 || swapChain.get() == null)
+                        throw new IllegalStateException("No native viewport or swap chain");
+                    bytes.set(ByteBuffer.allocateDirect(width.get() * height.get() * 4));
+                    owner.get().pause();
+                    initialized.set(true);
+                    if (disablePostProcessing) view.get().setPostProcessingEnabled(false);
+                } catch (Exception | LinkageError error) { problem.set(error); }
+            });
+            for (int attempt = 0; attempt < 10 && !submitted.get() && problem.get() == null; attempt++) {
+                instrumentation.runOnMainSync(() -> {
+                    boolean begun = false;
+                    try {
+                        if (!gpu.get().beginFrame(swapChain.get(), System.nanoTime())) return;
+                        begun = true;
+                        gpu.get().render(view.get());
+                        com.google.android.filament.Texture.PixelBufferDescriptor pixels =
+                            new com.google.android.filament.Texture.PixelBufferDescriptor(bytes.get(),
+                                com.google.android.filament.Texture.Format.RGBA,
+                                com.google.android.filament.Texture.Type.UBYTE,
+                                1, 0, 0, 0, new Handler(Looper.getMainLooper()), copied::countDown);
+                        gpu.get().readPixels(0, 0, width.get(), height.get(), pixels);
+                        gpu.get().endFrame();
+                        begun = false;
+                        submitted.set(true);
+                    } catch (Exception | LinkageError error) { problem.set(error); }
+                    finally {
+                        if (begun) {
+                            try { gpu.get().endFrame(); } catch (Exception ignored) { }
+                        }
+                    }
+                });
+                if (!submitted.get() && problem.get() == null) Thread.sleep(50);
+            }
+            if (problem.get() != null) throw new IllegalStateException("Native readback failed", problem.get());
+            if (!submitted.get()) throw new IllegalStateException("Native frame submission was skipped");
+            if (!copied.await(10, TimeUnit.SECONDS)) throw new IllegalStateException("Native readback timed out");
+            int[] colors = new int[width.get() * height.get()];
+            ByteBuffer rgba = bytes.get();
+            for (int y = 0; y < height.get(); y++) {
+                for (int x = 0; x < width.get(); x++) {
+                    int offset = (y * width.get() + x) * 4;
+                    colors[(height.get() - 1 - y) * width.get() + x] = Color.argb(
+                        rgba.get(offset + 3) & 255, rgba.get(offset) & 255,
+                        rgba.get(offset + 1) & 255, rgba.get(offset + 2) & 255);
+                }
+            }
+            Bitmap bitmap = Bitmap.createBitmap(colors, width.get(), height.get(), Bitmap.Config.ARGB_8888);
+            File image = new File(cache, base + (disablePostProcessing ? "-native-no-post.png" : "-native.png"));
+            try {
+                detail.put(key, new Pixels(bitmap).stats().put("postProcessing",
+                    disablePostProcessing ? false : hadPostProcessing.get()));
+                try (FileOutputStream output = new FileOutputStream(image)) {
+                    if (!bitmap.compress(Bitmap.CompressFormat.PNG, 100, output))
+                        throw new java.io.IOException("Native PNG encoding failed");
+                }
+            } finally { bitmap.recycle(); }
+            return image;
+        } catch (Exception | LinkageError error) {
+            try { detail.put(key + "Error", error.toString()); } catch (Exception ignored) { }
+            return null;
+        } finally {
+            if (initialized.get()) {
+                instrumentation.runOnMainSync(() -> {
+                    view.get().setPostProcessingEnabled(hadPostProcessing.get());
+                    if (wasResumed.get()) owner.get().resume();
+                });
+            }
         }
     }
 
@@ -398,6 +509,12 @@ public final class GlbViewerIntegrationTest {
     private static JSONArray floatArray(float[] values) throws Exception {
         JSONArray out = new JSONArray();
         for (float value : values) out.put(value);
+        return out;
+    }
+
+    private static JSONArray doubleArray(double[] values) throws Exception {
+        JSONArray out = new JSONArray();
+        for (double value : values) out.put(value);
         return out;
     }
 
