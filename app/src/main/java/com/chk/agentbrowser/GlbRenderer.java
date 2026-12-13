@@ -13,6 +13,7 @@ import com.google.android.filament.Box;
 import com.google.android.filament.Camera;
 import com.google.android.filament.Engine;
 import com.google.android.filament.EntityManager;
+import com.google.android.filament.Fence;
 import com.google.android.filament.IndirectLight;
 import com.google.android.filament.LightManager;
 import com.google.android.filament.RenderableManager;
@@ -143,7 +144,11 @@ final class GlbRenderer implements Choreographer.FrameCallback {
                     updateFit();
                     distance = fittedDistance * zoom;
                     updateCamera();
-                    engine.flushAndWait();
+                    // Match Filament ModelViewer: drain pending GPU frames before the resized
+                    // surface receives new buffers. Waiting only for the driver thread is weaker.
+                    Fence fence = engine.createFence();
+                    try { fence.wait(Fence.Mode.FLUSH, Fence.WAIT_FOR_EVER); }
+                    finally { engine.destroyFence(fence); }
                     requestRender();
                 }
             });

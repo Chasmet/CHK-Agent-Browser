@@ -44,6 +44,7 @@ public final class GlbViewerIntegrationTest {
     private boolean savedSuccessfulFrame;
 
     @Test public void contentDetectionAndSharingMimeRecognizeGlb() throws Exception {
+        assertEscapedJsonNormalizationPreservesMeaning();
         WorkspaceStore store = new WorkspaceStore(app);
         String path = "glb-detect-" + UUID.randomUUID() + ".GLB";
         String renamed = path + ".bin";
@@ -362,16 +363,26 @@ public final class GlbViewerIntegrationTest {
             }
             File exported = new File(app.getExternalFilesDir(null), "glb-proof");
             if (!exported.isDirectory() && !exported.mkdirs()) throw new java.io.IOException("Cannot create proof export");
+            // UiAutomation executes an argv command, not shell text: quotes would be literal.
+            // Only our generated, space-free Android paths enter these commands.
+            if (!exported.getAbsolutePath().matches("/[A-Za-z0-9_./-]+"))
+                throw new java.io.IOException("Unexpected proof export path");
+            shell("mkdir -p /data/local/tmp/chk-glb-proof");
             for (File source : new File[]{image, screenImage, json, fixture}) {
                 if (!source.isFile()) continue;
+                File externalCopy = new File(exported, source.getName());
                 try (InputStream in = new FileInputStream(source);
-                     FileOutputStream out = new FileOutputStream(new File(exported, source.getName()))) { copy(in, out); }
+                     FileOutputStream out = new FileOutputStream(externalCopy)) { copy(in, out); }
+                String destination = "/data/local/tmp/chk-glb-proof/" + source.getName();
+                shell("cp " + externalCopy.getAbsolutePath() + " " + destination);
+                String actualBytes = shell("stat -c %s " + destination).trim();
+                if (!Long.toString(source.length()).equals(actualBytes))
+                    throw new java.io.IOException("Proof copy not verified: " + source.getName()
+                        + ", expected=" + source.length() + ", actual=" + actualBytes);
             }
-            shell("mkdir -p /data/local/tmp/chk-glb-proof");
-            String copied = shell("cp -R '" + exported.getAbsolutePath() + "/.' /data/local/tmp/chk-glb-proof/");
             android.util.Log.i("CHKGlbTest", detail.toString());
             return "proof=" + base + ", RGB=" + detail.opt("minRGB") + ".." + detail.opt("maxRGB")
-                + ", center=" + detail.optString("centerARGB") + (copied.isEmpty() ? "" : ", export=" + copied);
+                + ", center=" + detail.optString("centerARGB") + ", export=verified";
         } catch (Exception problem) {
             android.util.Log.e("CHKGlbTest", "Proof export failed", problem);
             return "proof export failed: " + problem;
@@ -388,6 +399,27 @@ public final class GlbViewerIntegrationTest {
         JSONArray out = new JSONArray();
         for (float value : values) out.put(value);
         return out;
+    }
+
+    private static void assertEscapedJsonNormalizationPreservesMeaning() throws Exception {
+        String original = "{\"mimeType\":\"image\\/png\",\"uri\":\"data:image\\/png;base64,ABCD\\/EF==\","
+            + "\"literal\":\"keep\\\\/literal\",\"quote\":\"a\\\"b\",\"unicode\":\"\\u002f\"}";
+        byte[] bytes = original.getBytes(StandardCharsets.UTF_8);
+        int length = bytes.length;
+        JSONObject before = new JSONObject(original);
+        assertTrue("Escaped slashes need normalization for the native parser", GlbDocument.normalizeEscapedSlashes(bytes));
+        assertEquals("GLB chunk length remains unchanged", length, bytes.length);
+        String normalized = new String(bytes, StandardCharsets.UTF_8);
+        assertTrue("Removed escape bytes become legal JSON padding", normalized.endsWith("   "));
+        assertTrue(normalized.contains("\"mimeType\":\"image/png\""));
+        assertTrue(normalized.contains("data:image/png;base64,ABCD/EF=="));
+        assertTrue("Literal backslash followed by slash is not consumed", normalized.contains("keep\\\\/literal"));
+        assertTrue("Escaped quote remains escaped", normalized.contains("a\\\"b"));
+        assertTrue("Unicode escape is not rewritten", normalized.contains("\\u002f"));
+        JSONObject after = new JSONObject(normalized);
+        for (String key : new String[]{"mimeType", "uri", "literal", "quote", "unicode"})
+            assertEquals("JSON meaning preserved for " + key, before.getString(key), after.getString(key));
+        assertFalse("Normalization is idempotent", GlbDocument.normalizeEscapedSlashes(bytes));
     }
 
     private static void copy(InputStream input, FileOutputStream output) throws Exception {

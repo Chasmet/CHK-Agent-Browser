@@ -90,7 +90,8 @@ public final class GlbViewerActivity extends Activity {
                         @Override public void onFirstFrame() {
                             if (closed) return;
                             modelReady = true;
-                            progress.setVisibility(View.GONE);
+                            // Keep the 4dp slot: removing it resizes a live EGL surface at first frame.
+                            progress.setVisibility(View.INVISIBLE);
                             reset.setEnabled(true);
                             int count = renderer.getAnimationCount();
                             playback.setEnabled(count > 0);
@@ -183,7 +184,7 @@ public final class GlbViewerActivity extends Activity {
         if (closed) return;
         modelReady = false;
         loadError = reason;
-        progress.setVisibility(View.GONE);
+        progress.setVisibility(View.INVISIBLE);
         status.setText(reason);
         status.setTextColor(0xFFFFB4AB);
         reset.setEnabled(false);

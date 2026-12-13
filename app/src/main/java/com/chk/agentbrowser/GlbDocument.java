@@ -88,7 +88,19 @@ final class GlbDocument implements AutoCloseable {
             try (FileInputStream input = new FileInputStream(file)) {
                 data = input.getChannel().map(FileChannel.MapMode.READ_ONLY, 0, length);
             }
-            validate(data, length);
+            byte[] normalizedJson = validate(data, length);
+            if (normalizedJson != null) {
+                // cgltf 1.75 preserves JSON slash escapes in strings, including image MIME types.
+                // Repair only the native input copy; keep the original file and all GLB offsets.
+                ByteBuffer normalized = ByteBuffer.allocateDirect((int) length);
+                ByteBuffer source = data.duplicate();
+                source.position(0);
+                source.limit((int) length);
+                normalized.put(source);
+                normalized.position(20); // GLB header (12) plus first chunk header (8).
+                normalized.put(normalizedJson);
+                data = normalized;
+            }
             data.position(0);
             if (name == null || name.trim().isEmpty()) name = "Modèle GLB";
             return new GlbDocument(name, length, data, temporary);
@@ -98,7 +110,7 @@ final class GlbDocument implements AutoCloseable {
         }
     }
 
-    private static void validate(ByteBuffer bytes, long length) throws IOException, JSONException {
+    private static byte[] validate(ByteBuffer bytes, long length) throws IOException, JSONException {
         ByteBuffer data = bytes.duplicate().order(ByteOrder.LITTLE_ENDIAN);
         if (data.getInt(0) != 0x46546c67) throw new IOException("Ce fichier n’est pas un GLB valide (signature glTF absente).");
         if (data.getInt(4) != 2) throw new IOException("Seuls les modèles GLB glTF 2.0 sont pris en charge.");
@@ -107,6 +119,7 @@ final class GlbDocument implements AutoCloseable {
         int chunks = 0;
         int binaryChunks = 0;
         JSONObject document = null;
+        byte[] json = null;
         while (position < length) {
             checkInterrupted();
             if (length - position < 8) throw new IOException("En-tête de bloc GLB incomplet.");
@@ -120,7 +133,7 @@ final class GlbDocument implements AutoCloseable {
                 if (type != 0x4e4f534a || chunkLength == 0 || chunkLength > MAX_JSON_BYTES) {
                     throw new IOException("Description JSON du GLB absente, invalide ou supérieure à 8 Mo.");
                 }
-                byte[] json = new byte[(int) chunkLength];
+                json = new byte[(int) chunkLength];
                 data.position(position + 8);
                 data.get(json);
                 document = new JSONObject(new String(json, StandardCharsets.UTF_8).trim());
@@ -138,6 +151,33 @@ final class GlbDocument implements AutoCloseable {
         }
         checkEmbedded(document.optJSONArray("buffers"));
         checkEmbedded(document.optJSONArray("images"));
+        return normalizeEscapedSlashes(json) ? json : null;
+    }
+
+    /** JSON permits \\/ as /. Preserve every other escape and the original chunk length. */
+    static boolean normalizeEscapedSlashes(byte[] json) {
+        boolean inString = false;
+        boolean changed = false;
+        int output = 0;
+        for (int input = 0; input < json.length; input++) {
+            byte value = json[input];
+            if (inString && value == '\\' && input + 1 < json.length) {
+                byte escaped = json[++input];
+                if (escaped == '/') {
+                    json[output++] = '/';
+                    changed = true;
+                } else {
+                    // Copy the entire pair so a literal backslash cannot become a new escape.
+                    json[output++] = value;
+                    json[output++] = escaped;
+                }
+            } else {
+                json[output++] = value;
+                if (value == '"') inString = !inString;
+            }
+        }
+        while (output < json.length) json[output++] = ' ';
+        return changed;
     }
 
     private static void checkEmbedded(JSONArray resources) throws IOException {
