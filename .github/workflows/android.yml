@@ -64,6 +64,15 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y tcpdump
+      - name: Vérifier le lecteur GLB natif sur Android
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 30
+          target: aosp_atd
+          arch: x86_64
+          disable-animations: true
+          emulator-options: -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -no-snapshot
+          script: ./gradlew --no-daemon :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.chk.agentbrowser.GlbViewerIntegrationTest
       - name: Tester navigateur, Fichiers, Notes et véritable export vidéo sur Android
         uses: reactivecircus/android-emulator-runner@v2
         with:

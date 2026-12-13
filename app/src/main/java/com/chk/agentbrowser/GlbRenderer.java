@@ -183,12 +183,14 @@ final class GlbRenderer implements Choreographer.FrameCallback {
             int instance = transforms.getInstance(modelEntities[i]);
             if (instance != 0) originalTransforms[i] = transforms.getTransform(instance, new float[16]);
         }
-        animator = asset.getInstance().getAnimator();
-        animationCount = animator.getAnimationCount();
-        playing = animationCount > 0;
         if (!resources.asyncBeginLoad(asset)) {
             throw new IllegalArgumentException("Chargement des textures ou de la géométrie impossible.");
         }
+        // ResourceLoader creates the native Animator while starting resource loading.
+        // Asking earlier caches a null native handle even for a static, otherwise valid GLB.
+        animator = asset.getInstance().getAnimator();
+        animationCount = animator.getAnimationCount();
+        playing = animationCount > 0;
         loading = true;
         activeLoadingNanos = 0;
         requestRender();
