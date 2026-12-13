@@ -48,7 +48,7 @@ final class FileFormats {
         else if(starts(head,new int[]{0x1f,0x8b})){format="gzip";warning="Compression GZIP détectée ; aperçu binaire disponible";}
         else if(ascii(head,0,"Rar!")){format="rar";warning="RAR détecté ; extraction non disponible dans ce lecteur";}
         else if(starts(head,new int[]{0x37,0x7a,0xbc,0xaf,0x27,0x1c})){format="7z";warning="7Z détecté ; extraction non disponible dans ce lecteur";}
-        else if(ascii(head,0,"glTF")){format="glb";warning="Modèle GLB : informations binaires ; pas de moteur 3D intégré";}
+        else if(ascii(head,0,"glTF")){format="glb";kind="model";mime="model/gltf-binary";}
         else{
             encoding=encoding(head);
             if(!encoding.isEmpty()){kind="text";format=TEXT.contains(ext)?ext:"text";mime="text/plain";}

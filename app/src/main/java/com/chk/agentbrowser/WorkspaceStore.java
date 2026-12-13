@@ -51,6 +51,7 @@ public final class WorkspaceStore {
     }
     public String mime(String path){String name=path.toLowerCase(Locale.ROOT);int dot=name.lastIndexOf('.');String ext=dot<0?"":name.substring(dot+1);
         if("gif".equals(ext))return "image/gif";
+        if("glb".equals(ext))return "model/gltf-binary";
         String m=android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext);
         if(m==null)switch(ext){case "mkv":m="video/x-matroska";break;case "mov":m="video/quicktime";break;case "ts":m="video/mp2t";break;case "md":m="text/markdown";break;case "json":m="application/json";break;case "m4a":m="audio/mp4";break;default:m=java.net.URLConnection.guessContentTypeFromName(path);}
         return m==null?"application/octet-stream":m;

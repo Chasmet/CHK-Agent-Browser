@@ -19,6 +19,7 @@ final class UiIcons {
         public int getIntrinsicWidth(){return size;}public int getIntrinsicHeight(){return size;}
         public void draw(Canvas c){c.save();c.translate(getBounds().left,getBounds().top);c.scale(getBounds().width()/24f,getBounds().height()/24f);p.setColor(color);p.setStrokeWidth(1.8f);p.setStrokeCap(Paint.Cap.ROUND);p.setStrokeJoin(Paint.Join.ROUND);p.setStyle(Paint.Style.STROKE);
             switch(kind){
+                case "model":Path cube=new Path();cube.moveTo(12,2);cube.lineTo(22,7);cube.lineTo(22,17);cube.lineTo(12,22);cube.lineTo(2,17);cube.lineTo(2,7);cube.close();c.drawPath(cube,p);c.drawLine(2,7,12,12,p);c.drawLine(22,7,12,12,p);c.drawLine(12,12,12,22,p);break;
                 case "folder":p.setStyle(Paint.Style.FILL);Path folder=new Path();folder.moveTo(2,6);folder.lineTo(10,6);folder.lineTo(12,8);folder.lineTo(22,8);folder.lineTo(22,21);folder.lineTo(2,21);folder.close();c.drawPath(folder,p);break;
                 case "video":case "play":p.setStyle(Paint.Style.FILL);Path tri=new Path();tri.moveTo(8,4);tri.lineTo(21,12);tri.lineTo(8,20);tri.close();c.drawPath(tri,p);break;
                 case "image":c.drawRoundRect(2,3,22,21,3,3,p);c.drawCircle(8,8,1.5f,p);Path mountain=new Path();mountain.moveTo(3,19);mountain.lineTo(10,12);mountain.lineTo(14,16);mountain.lineTo(18,11);mountain.lineTo(22,17);c.drawPath(mountain,p);break;

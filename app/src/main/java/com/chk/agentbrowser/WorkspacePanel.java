@@ -849,10 +849,11 @@ public final class WorkspacePanel {
                     boolean animatedGif="gif".equals(info.optString("format"))
                         ||"image/gif".equalsIgnoreCase(extensionMime)
                         ||path.toLowerCase(java.util.Locale.ROOT).endsWith(".gif");
+                    boolean model="glb".equals(info.optString("format"))||FileFormats.extension(path).equals("glb");
                     a.runOnUiThread(()->{
                         if(a.isFinishing())return;
                         if(sound&&audioBar!=null)audioBar.open(path);
-                        else a.startActivity(new Intent(a,(video||animatedGif)?MediaPreviewActivity.class:FileViewerActivity.class).putExtra("path",path));
+                        else a.startActivity(new Intent(a,(video||animatedGif)?MediaPreviewActivity.class:model?GlbViewerActivity.class:FileViewerActivity.class).putExtra("path",path));
                     });
                 }catch(Exception ex){a.runOnUiThread(()->toast(ex.getMessage()));}
             });return;

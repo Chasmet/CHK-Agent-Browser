@@ -22,6 +22,7 @@ public final class FileViewerActivity extends Activity {
     private PdfPageView pdfView;private boolean alive,loaded,editing;private int offset,page=1,generation;private long byteOffset;private boolean hexMode;private String table="";private final ArrayDeque<Integer> previous=new ArrayDeque<>();
     private androidx.media3.exoplayer.ExoPlayer player;private Bitmap bitmap;
     @Override public void onCreate(Bundle state){super.onCreate(state);alive=true;path=getIntent().getStringExtra("path");
+        if(path!=null&&FileFormats.extension(path).equals("glb")){openGlb();return;}
         // A video is not a text document: bypass the generic reader and its raw JSON.
         // Keep request_id for remote open-file acknowledgement in the portrait player.
         try{if(path!=null){
@@ -39,10 +40,20 @@ public final class FileViewerActivity extends Activity {
         button(toolbar,"Texte PDF",()->showPdfText());button(toolbar,"Ouvrir avec…",()->external(false));status=label("Ouverture locale…",12);root.addView(status);scroll=new ScrollView(this);root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));body=MobileUi.column(this);scroll.addView(body);pdfView=new PdfPageView();pdfView.setVisibility(View.GONE);root.addView(pdfView,new LinearLayout.LayoutParams(-1,0,1));
         pages=new LinearLayout(this);root.addView(pages);button(pages,"‹ Précédent",()->previous());button(pages,"Suivant ›",()->next());load();
     }
+    private void openGlb(){
+        String request=getIntent().getStringExtra("request_id");
+        FileOpenRequests.beginModel(request);
+        try{startActivity(new Intent(this,GlbViewerActivity.class).putExtra("path",path).putExtra("request_id",request));}
+        catch(RuntimeException error){FileOpenRequests.failed(request,"Ouverture du lecteur 3D impossible");toast("Ouverture du lecteur 3D impossible");}
+        finish();
+    }
     private TextView label(String value,int size){TextView v=MobileUi.text(this,value,size,INK);v.setTextIsSelectable(true);return v;}
     private void button(LinearLayout bar,String title,Runnable action){TextView button=label(title,14);button.setTextColor(BLUE);button.setMinHeight(MobileUi.dp(this,48));button.setGravity(Gravity.CENTER_VERTICAL);button.setContentDescription(title);button.setTag(title);if(title.equals("Texte PDF"))button.setVisibility(View.GONE);bar.addView(button);button.setOnClickListener(v->action.run());}
     private void load(){int ticket=++generation;loaded=false;WorkspaceCommands.IO.execute(()->{
-        try{JSONObject info=FileFormats.detect(this,path);JSONObject args=new JSONObject().put("offset",offset).put("page",page).put("page_count",1).put("byte_offset",byteOffset).put("table",table);JSONObject value=hexMode?FileContent.hex(this,path,byteOffset).put("detected",info):UniversalFiles.preview(this,path,args);Bitmap picture=null;
+        try{JSONObject info=FileFormats.detect(this,path);
+            // Detect GLB bytes even when a downloaded model has no filename extension.
+            if(!hexMode&&info.optString("format").equals("glb")){runOnUiThread(()->{if(alive&&ticket==generation)openGlb();});return;}
+            JSONObject args=new JSONObject().put("offset",offset).put("page",page).put("page_count",1).put("byte_offset",byteOffset).put("table",table);JSONObject value=hexMode?FileContent.hex(this,path,byteOffset).put("detected",info):UniversalFiles.preview(this,path,args);Bitmap picture=null;
             if(!hexMode&&info.getString("format").equals("pdf"))picture=pdfImage(new WorkspaceStore(this).file(path),page-1);
             else if(!hexMode&&info.getString("kind").equals("image"))picture=image(new WorkspaceStore(this).file(path));
             Bitmap ready=picture;runOnUiThread(()->{if(!alive||ticket!=generation){if(ready!=null)ready.recycle();return;}detected=info;result=value;kind=info.optString("kind");format=info.optString("format");draw(ready);loaded=true;acknowledge();});

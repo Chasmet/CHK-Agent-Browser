@@ -1,0 +1,389 @@
+package com.chk.agentbrowser;
+
+import android.app.Instrumentation;
+import android.content.Context;
+import android.content.Intent;
+import android.graphics.Bitmap;
+import android.graphics.Color;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.SystemClock;
+import android.view.PixelCopy;
+import android.view.SurfaceView;
+import androidx.test.ext.junit.runners.AndroidJUnit4;
+import androidx.test.platform.app.InstrumentationRegistry;
+import java.io.ByteArrayOutputStream;
+import java.io.DataOutputStream;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+import org.json.JSONObject;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+import static org.junit.Assert.*;
+
+/**
+ * Real GLB files, embedded PNG textures, a glTF animation and native GPU pixels.
+ * No network, renderer mock, fake success acknowledgement or user-file mutation.
+ */
+@RunWith(AndroidJUnit4.class)
+public final class GlbViewerIntegrationTest {
+    private final Instrumentation instrumentation = InstrumentationRegistry.getInstrumentation();
+    private final Context app = instrumentation.getTargetContext();
+
+    @Test public void contentDetectionAndSharingMimeRecognizeGlb() throws Exception {
+        WorkspaceStore store = new WorkspaceStore(app);
+        String path = "glb-detect-" + UUID.randomUUID() + ".GLB";
+        String renamed = path + ".bin";
+        File file = store.file(path), binary = store.file(renamed);
+        try {
+            write(file, texturedAnimatedGlb());
+            String hash = WorkspaceTransfer.hash(file);
+            JSONObject detected = FileFormats.detect(app, path);
+            assertEquals("glb", detected.getString("format"));
+            assertEquals("model", detected.getString("kind"));
+            assertEquals("model/gltf-binary", detected.getString("mime_type"));
+            assertEquals("model/gltf-binary", store.mime(path));
+            assertFalse(detected.getBoolean("editable"));
+            assertFalse(detected.optString("warning").contains("pas de moteur 3D"));
+            assertEquals(hash, WorkspaceTransfer.hash(file));
+
+            assertTrue(file.renameTo(binary));
+            // A renamed extension does not hide a genuine GLB header.
+            JSONObject byContent = FileFormats.detect(app, renamed);
+            assertEquals("glb", byContent.getString("format"));
+            assertEquals("model/gltf-binary", byContent.getString("mime_type"));
+            assertEquals(hash, WorkspaceTransfer.hash(binary));
+        } finally {
+            file.delete();
+            binary.delete();
+        }
+    }
+
+    @Test public void fileTapRendersTexturesAnimatesPausesAndReopensWithoutChangingSource() throws Exception {
+        WorkspaceStore store = new WorkspaceStore(app);
+        String folder = "GLB test " + UUID.randomUUID();
+        store.mkdir(folder);
+        String path = folder + "/Krazek modele.GLb";
+        String renamedPath = folder + "/Krazek modele.bin";
+        File source = store.file(path), renamed = store.file(renamedPath);
+        GlbViewerActivity viewer = null;
+        try {
+            write(source, texturedAnimatedGlb());
+            String originalHash = WorkspaceTransfer.hash(source);
+            // This is the same generic entry point used by CHK's Files cards.
+            viewer = openThroughFileReader(path);
+            awaitReady(viewer);
+            GlbViewerActivity first = viewer;
+            AtomicInteger count = new AtomicInteger();
+            instrumentation.runOnMainSync(() -> count.set(first.getAnimationCount()));
+            assertEquals("The embedded glTF animation is available", 1, count.get());
+
+            instrumentation.runOnMainSync(() -> {
+                if (!first.isAnimationPlaying()) first.findViewById(R.id.glb_play_pause).performClick();
+                assertTrue("Animation starts from the native control", first.isAnimationPlaying());
+            });
+            // Both the texture and animation must reach the real display surface.
+            double minX = Double.POSITIVE_INFINITY, maxX = Double.NEGATIVE_INFINITY;
+            int width = 0;
+            for (int i = 0; i < 5; i++) {
+                Pixels pixels = capturePixels(first);
+                assertTexture(pixels);
+                width = pixels.width;
+                minX = Math.min(minX, pixels.centerX());
+                maxX = Math.max(maxX, pixels.centerX());
+                if (i < 4) Thread.sleep(350);
+            }
+            assertTrue("Animation must move real rendered pixels, range=" + (maxX - minX),
+                maxX - minX > Math.max(2, width * .008));
+
+            instrumentation.runOnMainSync(() -> {
+                if (first.isAnimationPlaying()) first.findViewById(R.id.glb_play_pause).performClick();
+                assertFalse("Pause stops animation", first.isAnimationPlaying());
+            });
+            Thread.sleep(350); // Allow the already-submitted GPU frame to finish.
+            Pixels paused = capturePixels(first);
+            Thread.sleep(350);
+            Pixels stillPaused = capturePixels(first);
+            assertTexture(paused);
+            assertTexture(stillPaused);
+            assertEquals("Pause retains the model and its current pose",
+                paused.centerX(), stillPaused.centerX(), 1.5);
+
+            instrumentation.runOnMainSync(() -> first.findViewById(R.id.glb_reset).performClick());
+            assertTexture(capturePixels(first));
+            assertEquals(originalHash, WorkspaceTransfer.hash(source));
+            close(first);
+            viewer = null;
+
+            // Recreate JNI resources and route an unknown extension by its real GLB signature.
+            assertTrue(source.renameTo(renamed));
+            viewer = openThroughFileReader(renamedPath);
+            assertNotSame(first, viewer);
+            awaitReady(viewer);
+            assertTexture(capturePixels(viewer));
+            assertEquals("Viewing never rewrites the GLB", originalHash, WorkspaceTransfer.hash(renamed));
+        } finally {
+            if (viewer != null) close(viewer);
+            source.delete();
+            renamed.delete();
+            store.file(folder).delete();
+        }
+    }
+
+    @Test public void contentUriOpensStaticEmbeddedModelInsideChk() throws Exception {
+        WorkspaceStore store = new WorkspaceStore(app);
+        String path = "glb-content-" + UUID.randomUUID() + ".glb";
+        File source = store.file(path);
+        GlbViewerActivity viewer = null;
+        try {
+            write(source, texturedGlb(false));
+            String hash = WorkspaceTransfer.hash(source);
+            Intent open = new Intent(Intent.ACTION_VIEW, store.uri(path), app, GlbViewerActivity.class)
+                .setDataAndType(store.uri(path), "model/gltf-binary")
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            viewer = (GlbViewerActivity) instrumentation.startActivitySync(open);
+            awaitReady(viewer);
+            assertTexture(capturePixels(viewer));
+            GlbViewerActivity staticViewer = viewer;
+            instrumentation.runOnMainSync(() -> {
+                assertEquals(0, staticViewer.getAnimationCount());
+                assertFalse(staticViewer.isAnimationPlaying());
+                assertFalse("A static GLB has no pretend playback", staticViewer.findViewById(R.id.glb_play_pause).isEnabled());
+            });
+            assertEquals(hash, WorkspaceTransfer.hash(source));
+        } finally {
+            if (viewer != null) close(viewer);
+            source.delete();
+        }
+    }
+
+    @Test public void truncatedGlbShowsErrorAndDoesNotAcknowledgeAVisibleModel() throws Exception {
+        WorkspaceStore store = new WorkspaceStore(app);
+        String path = "glb-truncated-" + UUID.randomUUID() + ".glb";
+        File source = store.file(path);
+        GlbViewerActivity viewer = null;
+        Instrumentation.ActivityMonitor monitor = instrumentation.addMonitor(
+            GlbViewerActivity.class.getName(), null, false);
+        CountDownLatch completed = new CountDownLatch(1);
+        AtomicBoolean accepted = new AtomicBoolean(true);
+        AtomicReference<String> response = new AtomicReference<>("");
+        try {
+            byte[] valid = texturedAnimatedGlb();
+            byte[] truncated = java.util.Arrays.copyOf(valid, 32);
+            write(source, truncated);
+            String hash = WorkspaceTransfer.hash(source);
+            FileOpenRequests.open(app, path, (ok, detail) -> {
+                accepted.set(ok);
+                response.set(detail);
+                completed.countDown();
+            });
+            viewer = (GlbViewerActivity) monitor.waitForActivityWithTimeout(15000);
+            assertNotNull("GLB errors stay inside the dedicated viewer", viewer);
+            assertTrue("The failed open is answered, not left pending", completed.await(30, TimeUnit.SECONDS));
+            assertFalse("A failed GLB load must not report opened/visible success: " + response.get(), accepted.get());
+            GlbViewerActivity failed = viewer;
+            instrumentation.runOnMainSync(() -> {
+                assertFalse(failed.isModelReady());
+                assertNotNull(failed.getLoadError());
+                assertFalse("A readable error is displayed", failed.getLoadError().trim().isEmpty());
+            });
+            assertEquals(hash, WorkspaceTransfer.hash(source));
+        } finally {
+            instrumentation.removeMonitor(monitor);
+            if (viewer != null) close(viewer);
+            source.delete();
+        }
+    }
+
+    private GlbViewerActivity openThroughFileReader(String path) {
+        Instrumentation.ActivityMonitor monitor = instrumentation.addMonitor(
+            GlbViewerActivity.class.getName(), null, false);
+        try {
+            instrumentation.runOnMainSync(() -> app.startActivity(new Intent(app, FileViewerActivity.class)
+                .putExtra("path", path).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)));
+            GlbViewerActivity opened = (GlbViewerActivity) monitor.waitForActivityWithTimeout(15000);
+            assertNotNull("A file tap must open the native GLB viewer instead of hexadecimal text", opened);
+            return opened;
+        } finally {
+            instrumentation.removeMonitor(monitor);
+        }
+    }
+
+    private void awaitReady(GlbViewerActivity viewer) throws Exception {
+        long deadline = SystemClock.elapsedRealtime() + 60000;
+        AtomicBoolean ready = new AtomicBoolean();
+        AtomicReference<String> error = new AtomicReference<>("");
+        while (SystemClock.elapsedRealtime() < deadline) {
+            instrumentation.runOnMainSync(() -> {
+                ready.set(viewer.isModelReady());
+                error.set(viewer.getLoadError());
+            });
+            if (ready.get()) return;
+            if (error.get() != null && !error.get().isEmpty()) fail("Native GLB load failed: " + error.get());
+            Thread.sleep(100);
+        }
+        fail("The GLB never reached its first rendered frame");
+    }
+
+    private void close(GlbViewerActivity viewer) throws Exception {
+        instrumentation.runOnMainSync(viewer::finish);
+        long deadline = SystemClock.elapsedRealtime() + 10000;
+        AtomicBoolean destroyed = new AtomicBoolean();
+        while (SystemClock.elapsedRealtime() < deadline) {
+            instrumentation.runOnMainSync(() -> destroyed.set(viewer.isDestroyed()));
+            if (destroyed.get()) return;
+            Thread.sleep(50);
+        }
+        fail("The GLB Activity did not release its lifecycle after closing");
+    }
+
+    private Pixels capturePixels(GlbViewerActivity viewer) throws Exception {
+        AtomicReference<SurfaceView> surface = new AtomicReference<>();
+        AtomicInteger width = new AtomicInteger(), height = new AtomicInteger();
+        instrumentation.runOnMainSync(() -> {
+            SurfaceView found = viewer.findViewById(R.id.glb_surface);
+            assertNotNull("Native 3D surface exists", found);
+            surface.set(found);
+            width.set(found.getWidth());
+            height.set(found.getHeight());
+        });
+        assertTrue("Native surface has a visible viewport", width.get() > 0 && height.get() > 0);
+        Bitmap frame = Bitmap.createBitmap(width.get(), height.get(), Bitmap.Config.ARGB_8888);
+        try {
+            AtomicInteger status = new AtomicInteger(-1);
+            Pixels latest = null;
+            for (int attempt = 0; attempt < 30; attempt++) {
+                CountDownLatch copied = new CountDownLatch(1);
+                instrumentation.runOnMainSync(() -> PixelCopy.request(surface.get(), frame,
+                    result -> { status.set(result); copied.countDown(); }, new Handler(Looper.getMainLooper())));
+                assertTrue("PixelCopy returned a result", copied.await(10, TimeUnit.SECONDS));
+                if (status.get() == PixelCopy.SUCCESS) {
+                    latest = new Pixels(frame);
+                    // A submitted first frame can precede SurfaceFlinger's presentation.
+                    if (latest.red > 15 && latest.green > 15) return latest;
+                }
+                Thread.sleep(100);
+            }
+            fail("Native surface never displayed the embedded texture: PixelCopy=" + status.get()
+                + ", red=" + (latest == null ? 0 : latest.red) + ", green=" + (latest == null ? 0 : latest.green));
+            return null;
+        } finally {
+            frame.recycle();
+        }
+    }
+
+    private static void assertTexture(Pixels pixels) {
+        assertTrue("Embedded red texture must be rendered, samples=" + pixels.red, pixels.red > 15);
+        assertTrue("Embedded green texture must be rendered, samples=" + pixels.green, pixels.green > 15);
+    }
+
+    private static final class Pixels {
+        final int width;
+        int red, green;
+        long sumX;
+        Pixels(Bitmap image) {
+            width = image.getWidth();
+            for (int y = 0; y < image.getHeight(); y += 3) {
+                for (int x = 0; x < image.getWidth(); x += 3) {
+                    int color = image.getPixel(x, y), r = Color.red(color), g = Color.green(color), b = Color.blue(color);
+                    if (r > 70 && r > g * 1.6 && r > b * 1.6) { red++; sumX += x; }
+                    else if (g > 70 && g > r * 1.6 && g > b * 1.6) { green++; sumX += x; }
+                }
+            }
+        }
+        double centerX() { return sumX / (double) Math.max(1, red + green); }
+    }
+
+    /** A complete glTF 2.0 binary, including all geometry, PNG bytes and animation buffers. */
+    private static byte[] texturedAnimatedGlb() throws Exception {
+        return texturedGlb(true);
+    }
+
+    private static byte[] texturedGlb(boolean animated) throws Exception {
+        ByteArrayOutputStream binaryBytes = new ByteArrayOutputStream();
+        DataOutputStream binary = new DataOutputStream(binaryBytes);
+        floats(binary, -1,-1,0, 1,-1,0, 1,1,0, -1,1,0); // 0: positions, 48 bytes
+        floats(binary, 0,0,1, 0,0,1, 0,0,1, 0,0,1);       // 1: normals, 48 bytes
+        floats(binary, 0,1, 1,1, 1,0, 0,0);               // 2: UV, 32 bytes
+        for (int index : new int[]{0,1,2,0,2,3}) binary.writeShort(Short.reverseBytes((short) index));
+        floats(binary, 0,1,2);                            // 4: key times, 12 bytes
+        floats(binary, -.5f,0,0, .5f,0,0, -.5f,0,0);    // 5: animated translation, 36 bytes
+        int imageOffset = binaryBytes.size();
+        Bitmap image = Bitmap.createBitmap(8, 8, Bitmap.Config.ARGB_8888);
+        ByteArrayOutputStream png = new ByteArrayOutputStream();
+        try {
+            for (int y = 0; y < 8; y++) for (int x = 0; x < 8; x++) image.setPixel(x, y, x < 4 ? Color.RED : Color.GREEN);
+            assertTrue(image.compress(Bitmap.CompressFormat.PNG, 100, png));
+        } finally {
+            image.recycle();
+        }
+        binary.write(png.toByteArray());
+        int rawBufferLength = binaryBytes.size();
+        while (binaryBytes.size() % 4 != 0) binary.writeByte(0);
+        String json = "{\"asset\":{\"version\":\"2.0\",\"generator\":\"CHK native GLB regression fixture\"},"
+            + "\"extensionsUsed\":[\"KHR_materials_unlit\"],\"scene\":0,\"scenes\":[{\"nodes\":[0]}],"
+            + "\"nodes\":[{\"name\":\"Textured quad\",\"mesh\":0}],"
+            + "\"buffers\":[{\"byteLength\":" + rawBufferLength + "}],\"bufferViews\":["
+            + "{\"buffer\":0,\"byteOffset\":0,\"byteLength\":48,\"target\":34962},"
+            + "{\"buffer\":0,\"byteOffset\":48,\"byteLength\":48,\"target\":34962},"
+            + "{\"buffer\":0,\"byteOffset\":96,\"byteLength\":32,\"target\":34962},"
+            + "{\"buffer\":0,\"byteOffset\":128,\"byteLength\":12,\"target\":34963},"
+            + "{\"buffer\":0,\"byteOffset\":140,\"byteLength\":12},"
+            + "{\"buffer\":0,\"byteOffset\":152,\"byteLength\":36},"
+            + "{\"buffer\":0,\"byteOffset\":" + imageOffset + ",\"byteLength\":" + png.size() + "}],"
+            + "\"accessors\":["
+            + "{\"bufferView\":0,\"componentType\":5126,\"count\":4,\"type\":\"VEC3\",\"min\":[-1,-1,0],\"max\":[1,1,0]},"
+            + "{\"bufferView\":1,\"componentType\":5126,\"count\":4,\"type\":\"VEC3\"},"
+            + "{\"bufferView\":2,\"componentType\":5126,\"count\":4,\"type\":\"VEC2\"},"
+            + "{\"bufferView\":3,\"componentType\":5123,\"count\":6,\"type\":\"SCALAR\"},"
+            + "{\"bufferView\":4,\"componentType\":5126,\"count\":3,\"type\":\"SCALAR\",\"min\":[0],\"max\":[2]},"
+            + "{\"bufferView\":5,\"componentType\":5126,\"count\":3,\"type\":\"VEC3\"}],"
+            + "\"images\":[{\"bufferView\":6,\"mimeType\":\"image/png\"}],"
+            + "\"samplers\":[{\"magFilter\":9728,\"minFilter\":9728}],\"textures\":[{\"source\":0,\"sampler\":0}],"
+            + "\"materials\":[{\"doubleSided\":true,\"extensions\":{\"KHR_materials_unlit\":{}},"
+            + "\"pbrMetallicRoughness\":{\"baseColorTexture\":{\"index\":0},\"metallicFactor\":0,\"roughnessFactor\":1}}],"
+            + "\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":0,\"NORMAL\":1,\"TEXCOORD_0\":2},\"indices\":3,\"material\":0}]}],"
+            + "\"animations\":[{\"name\":\"Translation test\",\"samplers\":[{\"input\":4,\"output\":5,\"interpolation\":\"LINEAR\"}],"
+            + "\"channels\":[{\"sampler\":0,\"target\":{\"node\":0,\"path\":\"translation\"}}]}]}";
+        if (!animated) {
+            JSONObject staticModel = new JSONObject(json);
+            staticModel.remove("animations");
+            json = staticModel.toString();
+        }
+        byte[] jsonBytes = json.getBytes(StandardCharsets.UTF_8);
+        int paddedJsonLength = (jsonBytes.length + 3) & ~3;
+        ByteArrayOutputStream complete = new ByteArrayOutputStream();
+        DataOutputStream out = new DataOutputStream(complete);
+        littleInt(out, 0x46546c67);
+        littleInt(out, 2);
+        littleInt(out, 12 + 8 + paddedJsonLength + 8 + binaryBytes.size());
+        littleInt(out, paddedJsonLength);
+        littleInt(out, 0x4e4f534a);
+        out.write(jsonBytes);
+        for (int i = jsonBytes.length; i < paddedJsonLength; i++) out.writeByte(' ');
+        littleInt(out, binaryBytes.size());
+        littleInt(out, 0x004e4942);
+        out.write(binaryBytes.toByteArray());
+        out.flush();
+        return complete.toByteArray();
+    }
+
+    private static void floats(DataOutputStream out, float... values) throws Exception {
+        for (float value : values) littleInt(out, Float.floatToIntBits(value));
+    }
+
+    private static void littleInt(DataOutputStream out, int value) throws Exception {
+        out.writeInt(Integer.reverseBytes(value));
+    }
+
+    private static void write(File destination, byte[] bytes) throws Exception {
+        try (FileOutputStream out = new FileOutputStream(destination)) { out.write(bytes); }
+    }
+}

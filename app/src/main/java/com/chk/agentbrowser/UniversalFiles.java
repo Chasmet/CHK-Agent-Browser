@@ -31,6 +31,8 @@ final class UniversalFiles {
         else if(kind.equals("database"))result=database(app,path,args);
         else if(kind.equals("image")){BitmapFactory.Options b=new BitmapFactory.Options();b.inJustDecodeBounds=true;BitmapFactory.decodeFile(s.file(path).getPath(),b);result=new JSONObject().put("width",b.outWidth).put("height",b.outHeight).put("decoder_available",b.outWidth>0).put("text",b.outWidth>0?b.outWidth+" × "+b.outHeight+" pixels":"Codec image absent ou fichier corrompu");}
         else if(kind.equals("audio")||kind.equals("media"))result=MediaInspection.infoFile(s.file(path));
+        else if(format.equals("glb"))result=new JSONObject().put("viewer","chk_native_glb")
+            .put("text","Modèle 3D GLB · ouvrir dans le lecteur 3D CHK pour afficher les textures et les animations intégrées.");
         else result=FileContent.hex(app,path,args.optLong("byte_offset",0));
         return result.put("path",path).put("detected",info);
     }

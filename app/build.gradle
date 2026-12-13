@@ -32,6 +32,9 @@ android {
 }
 
 dependencies {
+    // Native, offline GLB renderer. Keep both AARs aligned; 1.76+ requires compileSdk 37.
+    implementation "com.google.android.filament:filament-android:1.75.0"
+    implementation "com.google.android.filament:gltfio-android:1.75.0"
     implementation "dev.rikka.shizuku:api:13.1.5"
     implementation "dev.rikka.shizuku:provider:13.1.5"
     implementation project(':tor-wrapper')

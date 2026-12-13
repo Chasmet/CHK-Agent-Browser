@@ -1,3 +1,12 @@
+# CHK Browser · Lecteur GLB natif
+
+- Un appui sur un fichier GLB dans Fichiers ouvre maintenant un lecteur 3D intégré à CHK, avec textures, rotation au doigt, zoom à deux doigts et recentrage.
+- Les animations présentes dans le modèle sont sélectionnables, avec lecture et pause. Un modèle sans animation reste consultable en 3D.
+- Le moteur est embarqué et fonctionne hors ligne. Le rendu s'arrête en arrière-plan et reste à la demande lorsque le modèle est immobile.
+- Les modèles GLB ont une icône 3D. Android peut proposer « Lecteur 3D CHK » pour ouvrir un GLB partagé par une autre application.
+- Les erreurs de fichier incomplet, de ressources externes ou de mémoire insuffisante sont affichées dans le lecteur. Les fichiers d'origine restent en lecture seule.
+- Local 3 confirme l'ouverture après le premier rendu et dispose d'un délai adapté au chargement 3D. La mise à jour conserve le package, la signature CI existante et les données de CHK.
+
 # CHK Browser · Clics et formulaires Local 3
 
 - CHK vérifie plus tôt la destination d’un clic si la navigation interrompt la réponse de la page. La vérification peut se poursuivre sans envoyer un second clic.

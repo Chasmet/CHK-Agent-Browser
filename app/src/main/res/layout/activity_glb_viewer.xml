@@ -1,0 +1,113 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="vertical"
+    android:background="#0D1423">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:paddingStart="8dp"
+        android:paddingEnd="16dp">
+
+        <Button
+            android:id="@+id/glb_back"
+            android:layout_width="64dp"
+            android:layout_height="48dp"
+            android:text="‹"
+            android:textSize="28sp"
+            android:contentDescription="Revenir aux fichiers" />
+
+        <TextView
+            android:id="@+id/glb_title"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:layout_marginStart="12dp"
+            android:maxLines="2"
+            android:ellipsize="middle"
+            android:text="Lecteur 3D"
+            android:textColor="#F1F5FF"
+            android:textSize="18sp"
+            android:textStyle="bold" />
+    </LinearLayout>
+
+    <TextView
+        android:id="@+id/glb_status"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:paddingStart="16dp"
+        android:paddingEnd="16dp"
+        android:paddingBottom="8dp"
+        android:text="Lecture du fichier GLB…"
+        android:textColor="#B6C7DC"
+        android:textSize="13sp"
+        android:accessibilityLiveRegion="polite" />
+
+    <ProgressBar
+        android:id="@+id/glb_progress"
+        style="?android:attr/progressBarStyleHorizontal"
+        android:layout_width="match_parent"
+        android:layout_height="4dp"
+        android:max="100"
+        android:indeterminate="true"
+        android:contentDescription="Chargement du modèle 3D" />
+
+    <SurfaceView
+        android:id="@+id/glb_surface"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:focusable="true"
+        android:clickable="true"
+        android:contentDescription="Modèle 3D. Glisser pour tourner, pincer pour zoomer, toucher deux fois pour recentrer." />
+
+    <TextView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:padding="8dp"
+        android:gravity="center"
+        android:text="Glisser : tourner · Pincer : zoomer"
+        android:textColor="#94A8C1"
+        android:textSize="12sp" />
+
+    <Spinner
+        android:id="@+id/glb_animation"
+        android:layout_width="match_parent"
+        android:layout_height="48dp"
+        android:layout_marginStart="12dp"
+        android:layout_marginEnd="12dp"
+        android:contentDescription="Choisir une animation du modèle"
+        android:visibility="gone" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:paddingStart="12dp"
+        android:paddingEnd="12dp"
+        android:paddingBottom="8dp">
+
+        <Button
+            android:id="@+id/glb_reset"
+            android:layout_width="0dp"
+            android:layout_height="52dp"
+            android:layout_weight="1"
+            android:enabled="false"
+            android:text="Recentrer"
+            android:textAllCaps="false"
+            android:contentDescription="Recentrer le modèle 3D" />
+
+        <Button
+            android:id="@+id/glb_play_pause"
+            android:layout_width="0dp"
+            android:layout_height="52dp"
+            android:layout_weight="1"
+            android:layout_marginStart="8dp"
+            android:enabled="false"
+            android:text="Animation"
+            android:textAllCaps="false"
+            android:contentDescription="Lecture ou pause de l’animation 3D" />
+    </LinearLayout>
+</LinearLayout>

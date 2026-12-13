@@ -154,8 +154,10 @@ final class WorkspaceFileAdapter extends RecyclerView.Adapter<WorkspaceFileAdapt
         holder.detail.setText((entry.folder?"Dossier":
             android.text.format.Formatter.formatShortFileSize(context,entry.size))+
             (when.isEmpty()?"":" · "+when));
-        holder.card.setContentDescription((entry.folder?"Dossier ":"Fichier ")+entry.name);
+        boolean model="model/gltf-binary".equals(entry.mime)||FileFormats.extension(entry.name).equals("glb");
+        holder.card.setContentDescription((entry.folder?"Dossier ":model?"Modèle 3D ":"Fichier ")+entry.name);
         holder.icon.setImageDrawable(UiIcons.icon(context,entry.folder?"folder":
+            model?"model":
             entry.mime.startsWith("video/")?"video":
             entry.mime.startsWith("image/")?"image":
             entry.mime.startsWith("audio/")?"audio":"document",
