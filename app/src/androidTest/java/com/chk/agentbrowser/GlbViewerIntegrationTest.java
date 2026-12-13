@@ -46,6 +46,7 @@ public final class GlbViewerIntegrationTest {
 
     @Test public void contentDetectionAndSharingMimeRecognizeGlb() throws Exception {
         assertEscapedJsonNormalizationPreservesMeaning();
+        assertTextureColorClassification();
         WorkspaceStore store = new WorkspaceStore(app);
         String path = "glb-detect-" + UUID.randomUUID() + ".GLB";
         String renamed = path + ".bin";
@@ -539,6 +540,29 @@ public final class GlbViewerIntegrationTest {
         assertFalse("Normalization is idempotent", GlbDocument.normalizeEscapedSlashes(bytes));
     }
 
+    private static void assertTextureColorClassification() {
+        Bitmap sample = Bitmap.createBitmap(3, 3, Bitmap.Config.ARGB_8888);
+        try {
+            sample.eraseColor(Color.RED);
+            Pixels red = new Pixels(sample);
+            assertEquals("Source red remains distinguishable", 1, red.red);
+            assertEquals(0, red.green);
+            for (int color : new int[]{Color.GREEN, 0xFF96E457}) {
+                sample.eraseColor(color);
+                Pixels green = new Pixels(sample);
+                assertEquals("Source green and displayed ACES green are recognized", 1, green.green);
+                assertEquals(0, green.red);
+            }
+            for (int color : new int[]{Color.WHITE, 0xFFFEF8EF, Color.GRAY, 0xFF263851,
+                    Color.YELLOW, Color.CYAN}) {
+                sample.eraseColor(color);
+                Pixels other = new Pixels(sample);
+                assertEquals("Background or unrelated color is not the embedded texture: "
+                    + Integer.toHexString(color), 0, other.red + other.green);
+            }
+        } finally { sample.recycle(); }
+    }
+
     private static void copy(InputStream input, FileOutputStream output) throws Exception {
         byte[] buffer = new byte[8192];
         int count;
@@ -569,6 +593,7 @@ public final class GlbViewerIntegrationTest {
             center = image.getPixel(width / 2, height / 2);
             topLeft = image.getPixel(0,0); topRight = image.getPixel(width-1,0);
             bottomLeft = image.getPixel(0,height-1); bottomRight = image.getPixel(width-1,height-1);
+            float[] hsv = new float[3];
             for (int y = 0; y < image.getHeight(); y += 3) {
                 for (int x = 0; x < image.getWidth(); x += 3) {
                     int color = image.getPixel(x, y), r = Color.red(color), g = Color.green(color), b = Color.blue(color);
@@ -577,7 +602,15 @@ public final class GlbViewerIntegrationTest {
                     int[] rgb = {r,g,b};
                     for (int channel=0; channel<3; channel++) { minRGB[channel]=Math.min(minRGB[channel],rgb[channel]); maxRGB[channel]=Math.max(maxRGB[channel],rgb[channel]); }
                     if (r > 70 && r > g * 1.6 && r > b * 1.6) { red++; sumX += x; }
-                    else if (g > 70 && g > r * 1.6 && g > b * 1.6) { green++; sumX += x; }
+                    else {
+                        // Filament 1.75's default ACESLegacy maps source green to yellow-green
+                        // (#96E457, hue ~93 degrees). Validate its visible hue and saturation,
+                        // not unchanged RGB primaries; blue/cream/yellow/cyan remain excluded.
+                        Color.colorToHSV(color, hsv);
+                        if (hsv[0] >= 85 && hsv[0] <= 155 && hsv[1] >= .45f && hsv[2] >= .30f) {
+                            green++; sumX += x;
+                        }
+                    }
                 }
             }
         }
