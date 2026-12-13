@@ -7,6 +7,7 @@ import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.ParcelFileDescriptor;
 import android.os.SystemClock;
 import android.view.PixelCopy;
 import android.view.SurfaceView;
@@ -15,7 +16,10 @@ import androidx.test.platform.app.InstrumentationRegistry;
 import java.io.ByteArrayOutputStream;
 import java.io.DataOutputStream;
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.lang.reflect.Field;
 import java.nio.charset.StandardCharsets;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
@@ -24,6 +28,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import org.json.JSONObject;
+import org.json.JSONArray;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import static org.junit.Assert.*;
@@ -36,6 +41,7 @@ import static org.junit.Assert.*;
 public final class GlbViewerIntegrationTest {
     private final Instrumentation instrumentation = InstrumentationRegistry.getInstrumentation();
     private final Context app = instrumentation.getTargetContext();
+    private boolean savedSuccessfulFrame;
 
     @Test public void contentDetectionAndSharingMimeRecognizeGlb() throws Exception {
         WorkspaceStore store = new WorkspaceStore(app);
@@ -267,12 +273,20 @@ public final class GlbViewerIntegrationTest {
                 if (status.get() == PixelCopy.SUCCESS) {
                     latest = new Pixels(frame);
                     // A submitted first frame can precede SurfaceFlinger's presentation.
-                    if (latest.red > 15 && latest.green > 15) return latest;
+                    if (latest.red > 15 && latest.green > 15) {
+                        if (!savedSuccessfulFrame) {
+                            savedSuccessfulFrame = true;
+                            saveProof(viewer, frame, latest, status.get(), "rendered");
+                        }
+                        return latest;
+                    }
                 }
                 Thread.sleep(100);
             }
+            String proof = saveProof(viewer, frame, latest, status.get(), "failed");
             fail("Native surface never displayed the embedded texture: PixelCopy=" + status.get()
-                + ", red=" + (latest == null ? 0 : latest.red) + ", green=" + (latest == null ? 0 : latest.green));
+                + ", red=" + (latest == null ? 0 : latest.red) + ", green=" + (latest == null ? 0 : latest.green)
+                + "; " + proof);
             return null;
         } finally {
             frame.recycle();
@@ -284,21 +298,156 @@ public final class GlbViewerIntegrationTest {
         assertTrue("Embedded green texture must be rendered, samples=" + pixels.green, pixels.green > 15);
     }
 
+    /** Preserve only synthetic test content, before Gradle uninstalls the instrumentation APK. */
+    private String saveProof(GlbViewerActivity viewer, Bitmap frame, Pixels pixels, int copyCode, String outcome) {
+        String base = "glb-" + outcome + "-" + System.currentTimeMillis();
+        try {
+            JSONObject detail = pixels == null ? new JSONObject() : pixels.stats();
+            detail.put("pixelCopy", copyCode).put("outcome", outcome);
+            instrumentation.runOnMainSync(() -> {
+                try {
+                    detail.put("ready", viewer.isModelReady()).put("animations", viewer.getAnimationCount())
+                        .put("playing", viewer.isAnimationPlaying()).put("error", viewer.getLoadError());
+                    detail.put("uiStatus", ((android.widget.TextView) viewer.findViewById(R.id.glb_status)).getText().toString());
+                    Object renderer = field(viewer, "renderer");
+                    if (renderer != null) {
+                        for (String name : new String[]{"width", "height", "radius", "distance", "fittedDistance", "yaw", "pitch", "ready", "loading", "firstFrameDelivered"})
+                            detail.put("renderer_" + name, field(renderer, name));
+                        com.google.android.filament.Scene scene = (com.google.android.filament.Scene) field(renderer, "scene");
+                        detail.put("sceneEntities", scene.getEntityCount()).put("sceneRenderables", scene.getRenderableCount());
+                        com.google.android.filament.View view = (com.google.android.filament.View) field(renderer, "view");
+                        com.google.android.filament.Viewport viewport = view.getViewport();
+                        detail.put("viewport", new JSONArray().put(viewport.left).put(viewport.bottom).put(viewport.width).put(viewport.height));
+                        com.google.android.filament.Engine engine = (com.google.android.filament.Engine) field(renderer, "engine");
+                        com.google.android.filament.gltfio.FilamentAsset asset = (com.google.android.filament.gltfio.FilamentAsset) field(renderer, "asset");
+                        com.google.android.filament.TransformManager transforms = engine.getTransformManager();
+                        detail.put("rootWorldMatrix", floatArray(transforms.getWorldTransform(transforms.getInstance(asset.getRoot()), new float[16])));
+                        detail.put("bboxCenter", floatArray(asset.getBoundingBox().getCenter()));
+                        detail.put("bboxHalfExtent", floatArray(asset.getBoundingBox().getHalfExtent()));
+                        JSONArray entities = new JSONArray();
+                        for (int entity : asset.getRenderableEntities()) {
+                            if (entities.length() >= 4) break;
+                            entities.put(new JSONObject().put("id", entity).put("worldMatrix",
+                                floatArray(transforms.getWorldTransform(transforms.getInstance(entity), new float[16]))));
+                        }
+                        detail.put("renderables", entities);
+                    }
+                } catch (Exception problem) {
+                    try { detail.put("rendererDiagnosticError", problem.toString()); } catch (Exception ignored) { }
+                }
+            });
+            File cache = new File(app.getCacheDir(), "glb-proof");
+            if (!cache.isDirectory() && !cache.mkdirs()) throw new java.io.IOException("Cannot create proof cache");
+            File image = new File(cache, base + ".png");
+            try (FileOutputStream out = new FileOutputStream(image)) {
+                if (!frame.compress(Bitmap.CompressFormat.PNG, 100, out)) throw new java.io.IOException("PNG encoding failed");
+            }
+            File screenImage = new File(cache, base + "-screen.png");
+            Bitmap screen = instrumentation.getUiAutomation().takeScreenshot();
+            if (screen != null) {
+                try (FileOutputStream out = new FileOutputStream(screenImage)) {
+                    screen.compress(Bitmap.CompressFormat.PNG, 100, out);
+                } finally { screen.recycle(); }
+            }
+            File json = new File(cache, base + ".json");
+            write(json, detail.toString(2).getBytes(StandardCharsets.UTF_8));
+            File fixture = new File(cache, base + ".glb");
+            String path = viewer.getIntent().getStringExtra("path");
+            try (InputStream input = path == null
+                    ? app.getContentResolver().openInputStream(viewer.getIntent().getData())
+                    : new FileInputStream(new WorkspaceStore(app).file(path));
+                 FileOutputStream output = new FileOutputStream(fixture)) {
+                if (input == null) throw new java.io.IOException("Synthetic GLB unavailable");
+                copy(input, output);
+            }
+            File exported = new File(app.getExternalFilesDir(null), "glb-proof");
+            if (!exported.isDirectory() && !exported.mkdirs()) throw new java.io.IOException("Cannot create proof export");
+            for (File source : new File[]{image, screenImage, json, fixture}) {
+                if (!source.isFile()) continue;
+                try (InputStream in = new FileInputStream(source);
+                     FileOutputStream out = new FileOutputStream(new File(exported, source.getName()))) { copy(in, out); }
+            }
+            shell("mkdir -p /data/local/tmp/chk-glb-proof");
+            String copied = shell("cp -R '" + exported.getAbsolutePath() + "/.' /data/local/tmp/chk-glb-proof/");
+            android.util.Log.i("CHKGlbTest", detail.toString());
+            return "proof=" + base + ", RGB=" + detail.opt("minRGB") + ".." + detail.opt("maxRGB")
+                + ", center=" + detail.optString("centerARGB") + (copied.isEmpty() ? "" : ", export=" + copied);
+        } catch (Exception problem) {
+            android.util.Log.e("CHKGlbTest", "Proof export failed", problem);
+            return "proof export failed: " + problem;
+        }
+    }
+
+    private static Object field(Object owner, String name) throws Exception {
+        Field field = owner.getClass().getDeclaredField(name);
+        field.setAccessible(true);
+        return field.get(owner);
+    }
+
+    private static JSONArray floatArray(float[] values) throws Exception {
+        JSONArray out = new JSONArray();
+        for (float value : values) out.put(value);
+        return out;
+    }
+
+    private static void copy(InputStream input, FileOutputStream output) throws Exception {
+        byte[] buffer = new byte[8192];
+        int count;
+        while ((count = input.read(buffer)) != -1) output.write(buffer, 0, count);
+    }
+
+    private String shell(String command) throws Exception {
+        ParcelFileDescriptor descriptor = instrumentation.getUiAutomation().executeShellCommand(command);
+        try (InputStream input = new ParcelFileDescriptor.AutoCloseInputStream(descriptor);
+             ByteArrayOutputStream output = new ByteArrayOutputStream()) {
+            byte[] buffer = new byte[1024];
+            int count;
+            while ((count = input.read(buffer)) != -1) output.write(buffer, 0, count);
+            return output.toString("UTF-8");
+        }
+    }
+
     private static final class Pixels {
         final int width;
-        int red, green;
+        final int height, center, topLeft, topRight, bottomLeft, bottomRight;
+        int red, green, samples;
+        final int[] minRGB = {255,255,255}, maxRGB = {0,0,0};
+        final java.util.Map<Integer,Integer> colors = new java.util.HashMap<>();
         long sumX;
         Pixels(Bitmap image) {
             width = image.getWidth();
+            height = image.getHeight();
+            center = image.getPixel(width / 2, height / 2);
+            topLeft = image.getPixel(0,0); topRight = image.getPixel(width-1,0);
+            bottomLeft = image.getPixel(0,height-1); bottomRight = image.getPixel(width-1,height-1);
             for (int y = 0; y < image.getHeight(); y += 3) {
                 for (int x = 0; x < image.getWidth(); x += 3) {
                     int color = image.getPixel(x, y), r = Color.red(color), g = Color.green(color), b = Color.blue(color);
+                    samples++;
+                    colors.put(color, colors.containsKey(color) ? colors.get(color)+1 : 1);
+                    int[] rgb = {r,g,b};
+                    for (int channel=0; channel<3; channel++) { minRGB[channel]=Math.min(minRGB[channel],rgb[channel]); maxRGB[channel]=Math.max(maxRGB[channel],rgb[channel]); }
                     if (r > 70 && r > g * 1.6 && r > b * 1.6) { red++; sumX += x; }
                     else if (g > 70 && g > r * 1.6 && g > b * 1.6) { green++; sumX += x; }
                 }
             }
         }
         double centerX() { return sumX / (double) Math.max(1, red + green); }
+        JSONObject stats() throws Exception {
+            java.util.List<java.util.Map.Entry<Integer,Integer>> entries = new java.util.ArrayList<>(colors.entrySet());
+            java.util.Collections.sort(entries,(a,b)->Integer.compare(b.getValue(),a.getValue()));
+            JSONArray frequent = new JSONArray();
+            for (int i=0; i<Math.min(8,entries.size()); i++) frequent.put(new JSONObject()
+                .put("ARGB",hex(entries.get(i).getKey())).put("samples",entries.get(i).getValue()));
+            return new JSONObject().put("width",width).put("height",height).put("samples",samples)
+                .put("redSamples",red).put("greenSamples",green).put("centerX",centerX())
+                .put("minRGB",new JSONArray().put(minRGB[0]).put(minRGB[1]).put(minRGB[2]))
+                .put("maxRGB",new JSONArray().put(maxRGB[0]).put(maxRGB[1]).put(maxRGB[2]))
+                .put("centerARGB",hex(center)).put("cornersARGB",new JSONArray().put(hex(topLeft))
+                    .put(hex(topRight)).put(hex(bottomLeft)).put(hex(bottomRight)))
+                .put("frequentColors",frequent);
+        }
+        private static String hex(int color) { return String.format(java.util.Locale.ROOT,"#%08X",color); }
     }
 
     /** A complete glTF 2.0 binary, including all geometry, PNG bytes and animation buffers. */
