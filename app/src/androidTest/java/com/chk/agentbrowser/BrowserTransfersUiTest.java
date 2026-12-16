@@ -116,7 +116,7 @@ public final class BrowserTransfersUiTest {
                 return null;
             });
             try(FileOutputStream out=new FileOutputStream(file)){out.write(new byte[]{1,2,3,4});}
-            nativeId=dm.addCompletedDownload(fileName,"CHK UI test",false,"text/plain",file.getAbsolutePath(),file.length(),false);
+            nativeId=dm.addCompletedDownload(fileName,"CHK UI test",false,"text/plain",file.getAbsolutePath(),file.length(),true);
             DownloadJournal.save(journal,state.put("download_id",nativeId));
             assertTrue(BrowserDownloads.status(app,id).getBoolean("verified"));
             await("The open panel did not update its filtered results",()->{

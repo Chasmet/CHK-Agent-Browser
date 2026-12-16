@@ -25,7 +25,7 @@ public final class DownloadJournalTest {
         long nativeId=-1;
         try{
             try(FileOutputStream out=new FileOutputStream(source)){out.write(new byte[131073]);}
-            nativeId=manager.addCompletedDownload(name,"CHK zero fixture",false,"application/octet-stream",source.getAbsolutePath(),source.length(),false);
+            nativeId=manager.addCompletedDownload(name,"CHK zero fixture",false,"application/octet-stream",source.getAbsolutePath(),source.length(),true);
             JSONObject state=new JSONObject().put("id",id).put("filename",name).put("state","downloading")
                     .put("download_id",nativeId).put("fingerprint","private");
             DownloadJournal.save(journal,state);
