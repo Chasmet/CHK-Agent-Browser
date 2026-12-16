@@ -199,11 +199,7 @@ public final class WorkspaceStore {
             }
             progress.update("Enregistrement",0,-1);
             if(!target.getParentFile().equals(parent)||!temp.isFile())throw new IOException("Le dossier ou le fichier temporaire a changé.");
-            // link(2) publishes the checked bytes atomically and never replaces an existing name.
-            try{android.system.Os.link(temp.getAbsolutePath(),target.getAbsolutePath());}
-            catch(android.system.ErrnoException e){
-                throw new IOException(target.exists()?"Destination déjà occupée. Aucun écrasement.":"Enregistrement impossible. Vérifie le stockage.",e);
-            }
+            WorkspaceImportCheck.publish(temp,target);
             return path;
         }finally{temp.delete();}
     }

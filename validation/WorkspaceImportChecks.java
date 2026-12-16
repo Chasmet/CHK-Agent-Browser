@@ -63,6 +63,22 @@ public final class WorkspaceImportChecks {
                         f.write(0);
                     }catch(IOException e){throw new AssertionError(e);}
                 }));
+            File target=new File(folder,"published.aab");
+            try{
+                copy(good,"Sync3D.aab",good.length);
+                WorkspaceImportCheck.publish(staged,target);
+                check(!staged.exists()&&Arrays.equals(good,Files.readAllBytes(target.toPath())));
+                Files.write(staged.toPath(),new byte[]{9,8,7});
+                rejects(()->WorkspaceImportCheck.publish(staged,target));
+                check(staged.isFile()&&Arrays.equals(good,Files.readAllBytes(target.toPath())));
+                check(target.delete()&&target.createNewFile());
+                rejects(()->WorkspaceImportCheck.publish(staged,target));
+                check(target.length()==0&&staged.length()==3);
+                check(target.delete()&&staged.delete());
+                rejects(()->WorkspaceImportCheck.publish(staged,target));
+                check(!target.exists());
+                System.out.println("PASS: verified publish, occupied or empty name, vanished staging");
+            }finally{target.delete();}
             for(String arg:args){
                 File source=new File(arg);
                 Map<String,Long> phases=new LinkedHashMap<>();

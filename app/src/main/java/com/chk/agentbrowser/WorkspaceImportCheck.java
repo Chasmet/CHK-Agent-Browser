@@ -15,6 +15,23 @@ final class WorkspaceImportCheck {
     private static final int BUFFER=128*1024;
     private static final long INTERVAL=8L*1024*1024;
 
+    /** Android app sandboxes may forbid hard links. Reserve the unused name exclusively,
+     * then rename the synced private file on the same volume. Never retry by streaming
+     * directly into a visible destination or replacing a pre-existing user file. */
+    static synchronized void publish(File staged,File target)throws IOException{
+        if(!staged.isFile()||staged.length()<=0)throw new IOException("Import temporaire absent ou vide.");
+        long size=staged.length();
+        if(!target.createNewFile())throw new IOException("Destination déjà occupée. Aucun écrasement.");
+        boolean moved=false;
+        try{
+            if(!target.isFile()||target.length()!=0)throw new IOException("Destination modifiée pendant l’import.");
+            moved=staged.renameTo(target);
+            if(!moved||target.length()!=size)throw new IOException("Enregistrement de l’import impossible. Vérifie le stockage.");
+        }finally{
+            if(!moved&&target.isFile()&&target.length()==0)target.delete();
+        }
+    }
+
     static byte[] copy(InputStream in,File staged,String name,long expected,Progress progress)throws Exception{
         if(in==null)throw new IOException("Fichier inaccessible.");
         if(expected>=0)TransferLimits.checkSize(expected);
