@@ -27,7 +27,6 @@ import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.EditText;
 import android.widget.FrameLayout;
-import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.TextView;
@@ -46,12 +45,14 @@ public class MainActivity extends Activity {
     private final java.util.Map<WebView,String> pageErrorUrls=new java.util.WeakHashMap<>();
     private final java.util.Map<WebView,Runnable> navigationCancels=new java.util.WeakHashMap<>();
     private BrowserStore store;
+    private BrowserTabShelf shelf;
     private FrameLayout container;
     private EditText address;
     private ProgressBar progress;
     private WorkspacePanel workspace;
     private String activeSpace="browser";
     private boolean focusMode;
+    private BrowserTransfers transfers;
     private boolean bottomNavCollapsed;
     private boolean explicitPageOnResume;
     private boolean resumed;
@@ -95,6 +96,21 @@ public class MainActivity extends Activity {
         super.onCreate(state);setContentView(R.layout.activity_main);
         WorkspaceHealth.ensure(this);
         store=new BrowserStore(this);
+        shelf=new BrowserTabShelf(this,tabs,store){
+            @Override WebView active(){return current;}
+            @Override void activate(WebView web){select(web);showSpace("browser");}
+            @Override void remove(WebView web){close(web);}
+            @Override void open(String url){navigate(url);}
+            @Override void add(String url){
+                newTab(url==null?HOME:url);
+                if(url==null){
+                    address.requestFocus();address.selectAll();
+                    address.post(()->((InputMethodManager)getSystemService(INPUT_METHOD_SERVICE))
+                        .showSoftInput(address,InputMethodManager.SHOW_IMPLICIT));
+                }
+            }
+            @Override void save(){saveTabs();}
+        };
         agentClient=AgentClient.get(this);
         container=findViewById(R.id.web_container);
         address=findViewById(R.id.address);progress=findViewById(R.id.progress);
@@ -110,6 +126,7 @@ public class MainActivity extends Activity {
         });
         workspace=new WorkspacePanel(this,findViewById(R.id.workspace_container));
         workspace.restoreState(state);
+        transfers=new BrowserTransfers(this,name->{showSpace("files");workspace.importFromCenter(name);});
         findViewById(R.id.browser_error).setOnClickListener(v->{
             if(BrowserWebState.alive(current)){beginNavigation(current);current.loadUrl(BrowserWebState.url(current));}
         });
@@ -120,6 +137,7 @@ public class MainActivity extends Activity {
         findViewById(R.id.nav_video).setOnClickListener(v->startActivity(new Intent(this,StudioProjectsActivity.class)));
          findViewById(R.id.nav_cut).setOnClickListener(v->startActivity(new Intent(this,CutStudioHomeActivity.class)));
         findViewById(R.id.menu).setOnClickListener(v->browserMenu());
+        findViewById(R.id.menu).setOnLongClickListener(v->{transfers.open();return true;});
         findViewById(R.id.desktop_toggle).setOnClickListener(v->toggleDesktop());
         findViewById(R.id.desktop_toggle).setOnLongClickListener(v->{desktopModeMenu();return true;});
         container.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or_,ob)->{
@@ -150,7 +168,7 @@ public class MainActivity extends Activity {
         if(launch!=null&&BrowserPolicy.webUrl(launch)){explicitPageOnResume=true;navigate(launch);}
         if(cut!=null&&BrowserPolicy.webUrl(cut)){
             explicitPageOnResume=true;showSpace("browser");
-            if(tabs.size()<12)newTab(cut);else navigate(cut);
+            if(tabs.size()<BrowserPolicy.MAX_TABS)newTab(cut);else offerReplace(cut,"Ouvrir Cut Studio");
         }
     }
     @Override protected void onNewIntent(Intent intent){super.onNewIntent(intent);setIntent(intent);openIntent(intent);}
@@ -302,20 +320,21 @@ public class MainActivity extends Activity {
             @Override public boolean onShowFileChooser(WebView v,ValueCallback<Uri[]> callback,FileChooserParams params){
                 if(BrowserNativeUploader.offer(v,callback,params))return true;
                 if(deliverPendingUpload(v,callback))return true;
+                final ValueCallback<Uri[]> tracked=BrowserUploadTracker.picker(v,callback);
                 cancelMediaChooser();
                 if(fileCallback!=null)fileCallback.onReceiveValue(null);
-                fileCallback=callback;
+                fileCallback=tracked;
                 Runnable androidPicker=()->{
                     try{startActivityForResult(params.createIntent(),FILE_REQUEST);}
                     catch(Exception e){
-                        if(fileCallback==callback){fileCallback=null;callback.onReceiveValue(null);}
+                        if(fileCallback==tracked){fileCallback=null;tracked.onReceiveValue(null);}
                         toast("Sélection Android indisponible");
                     }
                 };
                 try{
                     mediaChooserWeb=v;
                     mediaChooser=WorkspaceMediaChooser.show(MainActivity.this,params,uris->{
-                        if(fileCallback==callback){fileCallback=null;callback.onReceiveValue(uris);}
+                        if(fileCallback==tracked){fileCallback=null;tracked.onReceiveValue(uris);}
                     },androidPicker);
                     return true;
                 }catch(Exception e){androidPicker.run();return true;}
@@ -323,20 +342,11 @@ public class MainActivity extends Activity {
         });
         web.setDownloadListener((url,userAgent,contentDisposition,mimeType,length)->{
             if(!BrowserPolicy.webUrl(url)){toast("Adresse de téléchargement HTTP ou HTTPS requise");return;}
-            new AgentDialog.Builder(this).setTitle("Télécharger ce fichier ?")
-                .setMessage("Enregistrer dans les téléchargements de l'application ?")
-                .setNegativeButton("Annuler",null)
-                .setPositiveButton("Télécharger",(d,w)->startDownload(url,userAgent,contentDisposition,mimeType)).show();
+            transfers.confirm(url,userAgent,contentDisposition,mimeType,length);
         });
     }
     private void applyCookiePolicy(WebView web,String url){BrowserSiteSettings.apply(this,web,url);}
 
-    private void startDownload(String url,String userAgent,String disposition,String mime){
-        BrowserTransferManager.downloadToApp(this,url,userAgent,disposition,mime,(ok,message)->{
-            if(!isFinishing()&&!isDestroyed())toast(message);
-        });
-        toast("Téléchargement lancé · disponible dans Fichiers > Téléchargements");
-    }
     private void pageError(WebView web,String message){
         pageError(web,message,web.getUrl()==null?BrowserWebState.url(web):web.getUrl());
     }
@@ -371,6 +381,7 @@ public class MainActivity extends Activity {
         if(dead.getParent() instanceof ViewGroup)((ViewGroup)dead.getParent()).removeView(dead);
         beginNavigation(dead);BrowserWebState.close(dead);dead.destroy();pageErrors.remove(dead);pageErrorUrls.remove(dead);
         WebView replacement=new WebView(new android.content.MutableContextWrapper(this));configure(replacement);BrowserWebState.remember(replacement,url);
+        BrowserTabShelf.replace(dead,replacement);
         tabs.set(index,replacement);if(selected){current=null;select(replacement);}
         pageError(replacement,"Page interrompue par Android. Toucher pour la rouvrir.");
         refreshTabs();saveTabs();
@@ -392,9 +403,11 @@ public class MainActivity extends Activity {
         progress.setVisibility(View.GONE);refreshTabs();updatePageError();updateDesktopToggle();
         // Restored background tabs are lazy: only the selected tab loads over the network.
         if(web.getUrl()==null&&BrowserWebState.alive(web)){beginNavigation(web);web.loadUrl(page);}
+        saveTabs();
     }
     private void close(WebView web){
         int i=tabs.indexOf(web);if(i<0)return;
+        BrowserTabShelf.rememberClosed(web);
         tabs.remove(i);
         if(current==web){
             container.removeView(web);current=null;
@@ -419,15 +432,7 @@ public class MainActivity extends Activity {
         .setItems(new String[]{"Favoris","Historique"},(d,i)->showList(i==0?"favorites":"history"))
         .setNegativeButton("Fermer",null).show();
     }
-    private void showList(String key){
-        JSONArray rows=store.get(key);
-        if(rows.length()==0){toast("Aucun élément");return;}
-        String[] names=new String[rows.length()];
-        for(int i=0;i<rows.length();i++){JSONObject o=rows.optJSONObject(i);names[i]=o==null?"":o.optString("title",o.optString("url"));}
-        new AgentDialog.Builder(this).setTitle(key.equals("favorites")?"Favoris":"Historique")
-        .setItems(names,(d,i)->{JSONObject o=rows.optJSONObject(i);if(o!=null&&current!=null)navigate(o.optString("url"));})
-        .setNegativeButton("Fermer",null).show();
-    }
+    private void showList(String key){shelf.showList(key);}
     private void readPage(){
         if(current==null)return;
         new AgentDialog.Builder(this).setTitle("Lire la page")
@@ -447,7 +452,7 @@ public class MainActivity extends Activity {
     }
     @Override protected void onResume(){
         super.onResume();
-        resumed=true;
+        resumed=true;transfers.resume();
         transferHandler.removeCallbacks(connectionTick);transferHandler.post(connectionTick);
         if(workspace!=null&&!activeSpace.equals("browser"))workspace.refresh();
         if(agentClient!=null){
@@ -472,7 +477,7 @@ public class MainActivity extends Activity {
         explicitPageOnResume=false;
     }
     @Override protected void onPause(){
-        resumed=false;
+        resumed=false;transfers.pause();
         saveTabs();transferHandler.removeCallbacks(connectionTick);
         if(agentClient!=null) {
             if(current!=null)AgentService.syncVisible(this,current.getUrl());
@@ -1050,13 +1055,14 @@ public class MainActivity extends Activity {
     private void browserMenu(){
         if(!activeSpace.equals("browser")){new AgentDialog.Builder(this).setTitle("Espace de travail").setItems(new String[]{"Réglages","Revenir au navigateur"},(d,i)->{if(i==0)startActivity(new Intent(this,SettingsActivity.class));else showSpace("browser");}).show();return;}
         new AgentDialog.Builder(this).setTitle("Menu navigateur").setItems(new String[]{
-            "＋ Nouvel onglet","▣ Mes onglets","Traduire la page (EN / FR)",
+            transfers.menuLabel(),"＋ Nouvel onglet","▣ Mes onglets","Traduire la page (EN / FR)",
             "Actualiser","Page suivante","Fermer cet onglet",
             store.hasFavorite(current==null?"":current.getUrl())?"Retirer le favori":"Ajouter aux favoris",
             "Favoris et historique","Rechercher dans la page","Partager le lien",
             "Enregistrer dans Notes","Lire / copier le texte","Taille du texte",
             "Mode lecture plein écran","Reprendre la page MCP","Réglages","Compatibilité du site","Ouvrir dans le navigateur externe","Mode Mobile / Ordinateur"},(d,i)->{
-            switch(i){
+            switch(i-1){
+                case -1:transfers.open();break;
                 case 0:newTab(HOME);break;
                 case 1:tabOverview();break;
                 case 2:translateMenu();break;
@@ -1088,10 +1094,12 @@ public class MainActivity extends Activity {
             String known=tab.getUrl()==null?BrowserWebState.url(tab):tab.getUrl();
             if(url.equals(known)){select(tab);showSpace("browser");return;}
         }
-        if(tabs.size()<12){newTab(url);showSpace("browser");return;}
-        final String destination=url;
-        new AgentDialog.Builder(this).setTitle("Ouvrir la page MCP")
-            .setMessage("Les 12 onglets sont utilisés. Remplacer la page actuelle ? Les formulaires non enregistrés seront perdus.")
+        if(tabs.size()<BrowserPolicy.MAX_TABS){newTab(url);showSpace("browser");return;}
+        offerReplace(url,"Ouvrir la page MCP");
+    }
+    private void offerReplace(String destination,String title){
+        new AgentDialog.Builder(this).setTitle(title)
+            .setMessage("Les "+BrowserPolicy.MAX_TABS+" onglets sont utilisés. Remplacer la page actuelle ? Les formulaires non enregistrés seront perdus.")
             .setNegativeButton("Annuler",null)
             .setPositiveButton("Remplacer",(dialog,which)->{if(current!=null)navigate(destination);})
             .show();
@@ -1102,73 +1110,18 @@ public class MainActivity extends Activity {
     }
     private void setFocusMode(boolean enabled){focusMode=enabled;bottomNavCollapsed=false;findViewById(R.id.space_nav).setVisibility(enabled?View.GONE:View.VISIBLE);findViewById(R.id.address_bar).setVisibility(enabled?View.GONE:View.VISIBLE);if(enabled)toast("Lecture agrandie · Retour pour retrouver les commandes");}
     private void savePageNote(){if(current==null)return;WebView web=current;String title=web.getTitle(),url=web.getUrl();web.evaluateJavascript("(document.body && document.body.innerText || '').slice(0,12000)",raw->{if(isFinishing())return;startActivity(new Intent(this,NoteEditorActivity.class).putExtra("title",title).putExtra("body",fromJavascript(raw)).putExtra("source",url));});}
-    private void tabOverview(){
-        final android.app.Dialog dialog=AgentDialog.watch(new android.app.Dialog(this));
-        LinearLayout root=MobileUi.column(this);
-        root.setBackgroundColor(0xff202124);
-        root.setPadding(dp(12),dp(14),dp(12),dp(12));
-        LinearLayout header=new LinearLayout(this);
-        header.setGravity(Gravity.CENTER_VERTICAL);
-        root.addView(header,new LinearLayout.LayoutParams(-1,dp(58)));
-        TextView heading=MobileUi.text(this,"Onglets · "+tabs.size(),21,MobileUi.TEXT);
-        header.addView(heading,new LinearLayout.LayoutParams(0,-2,1));
-        TextView add=MobileUi.action(this,"＋");
-        add.setTextSize(28);add.setContentDescription("Nouvel onglet");
-        header.addView(add,new LinearLayout.LayoutParams(dp(52),dp(50)));
-        add.setOnClickListener(v->{if(tabs.size()<12){dialog.dismiss();newTab(HOME);address.requestFocus();
-            ((InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).showSoftInput(address,InputMethodManager.SHOW_IMPLICIT);}
-            else toast("Maximum 24 onglets");});
-        android.widget.ScrollView scroll=new android.widget.ScrollView(this);
-        root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
-        android.widget.GridLayout grid=new android.widget.GridLayout(this);
-        grid.setColumnCount(2);
-        scroll.addView(grid);
-        int cardWidth=Math.max(dp(130),(getResources().getDisplayMetrics().widthPixels-dp(46))/2);
-        for(WebView web:new ArrayList<>(tabs)){
-            LinearLayout card=MobileUi.column(this);
-            card.setPadding(dp(12),dp(8),dp(12),dp(12));
-            card.setBackground(MobileUi.bg(this,web==current?0xff343449:0xff303136));
-            android.widget.GridLayout.LayoutParams cell=new android.widget.GridLayout.LayoutParams();
-            cell.width=cardWidth;cell.height=dp(158);
-            cell.setMargins(dp(4),dp(5),dp(4),dp(5));
-            grid.addView(card,cell);
-            LinearLayout first=new LinearLayout(this);first.setGravity(Gravity.CENTER_VERTICAL);
-            card.addView(first,new LinearLayout.LayoutParams(-1,dp(42)));
-            TextView marker=MobileUi.text(this,web==current?"●  Onglet actif":"Onglet "+(tabs.indexOf(web)+1),12,MobileUi.MUTED);
-            first.addView(marker,new LinearLayout.LayoutParams(0,-2,1));
-            TextView x=MobileUi.action(this,"×");x.setTextSize(26);x.setContentDescription("Fermer l’onglet");
-            first.addView(x,new LinearLayout.LayoutParams(dp(40),dp(40)));
-            String title=web.getTitle();if(title==null||title.isEmpty())title="Nouvel onglet";
-            TextView name=MobileUi.text(this,title,16,MobileUi.TEXT);
-            name.setMaxLines(2);name.setEllipsize(android.text.TextUtils.TruncateAt.END);
-            card.addView(name);
-            android.graphics.Bitmap favicon=web.getFavicon();
-            if(favicon!=null){
-                ImageView icon=new ImageView(this);
-                icon.setImageBitmap(favicon);
-                icon.setScaleType(ImageView.ScaleType.FIT_CENTER);
-                icon.setContentDescription("Icône de la page");
-                card.addView(icon,new LinearLayout.LayoutParams(dp(26),dp(26)));
-            }
-            Uri uri=Uri.parse(web.getUrl()==null?BrowserWebState.url(web):web.getUrl());
-            String host=uri.getHost()==null?"Page en chargement":uri.getHost();
-            TextView domain=MobileUi.text(this,host,12,MobileUi.MUTED);
-            domain.setMaxLines(2);card.addView(domain);
-            card.setContentDescription(title+" · "+host);
-            card.setOnClickListener(v->{select(web);showSpace("browser");dialog.dismiss();});
-            x.setOnClickListener(v->{close(web);dialog.dismiss();tabOverview();});
+    private void tabOverview(){shelf.showTabs();}
+    private void saveTabs(){
+        if(tabs.isEmpty())return;
+        JSONArray urls=new JSONArray();
+        for(WebView web:tabs){
+            String url=web.getUrl();
+            urls.put(url!=null&&BrowserPolicy.webUrl(url)?url:BrowserWebState.url(web));
         }
-        TextView done=MobileUi.action(this,"Retour à la page");
-        root.addView(done,new LinearLayout.LayoutParams(-1,dp(50)));
-        done.setOnClickListener(v->dialog.dismiss());
-        dialog.setContentView(root);
-        dialog.show();
-        android.view.Window window=dialog.getWindow();
-        if(window!=null){window.setBackgroundDrawableResource(android.R.color.transparent);
-            window.setLayout(-1,Math.round(getResources().getDisplayMetrics().heightPixels*0.92f));
-            window.setGravity(Gravity.BOTTOM);}
+        String session=urls.toString();
+        BrowserTabShelf.saveGroups(getSharedPreferences("mobile_ui",MODE_PRIVATE).edit(),tabs,session)
+            .putString("tabs",session).putInt("active_tab",Math.max(0,tabs.indexOf(current))).apply();
     }
-    private void saveTabs(){if(tabs.isEmpty())return;JSONArray urls=new JSONArray();for(WebView web:tabs){String url=web.getUrl();urls.put(url!=null&&BrowserPolicy.webUrl(url)?url:BrowserWebState.url(web));}getSharedPreferences("mobile_ui",MODE_PRIVATE).edit().putString("tabs",urls.toString()).putInt("active_tab",Math.max(0,tabs.indexOf(current))).apply();}
     private void restoreTabs(Bundle state){
         try{JSONArray urls=new JSONArray(state==null?getSharedPreferences("mobile_ui",MODE_PRIVATE).getString("tabs","[]"):state.getString("tabs","[]"));int selected=state==null?getSharedPreferences("mobile_ui",MODE_PRIVATE).getInt("active_tab",0):state.getInt("active_tab",0);
             for(int i=0;i<Math.min(BrowserPolicy.MAX_TABS,urls.length());i++){
@@ -1180,6 +1133,7 @@ public class MainActivity extends Activity {
                 BrowserWebState.remember(restored,url);
                 tabs.add(restored);
             }
+            BrowserTabShelf.restoreGroups(getSharedPreferences("mobile_ui",MODE_PRIVATE),tabs,urls.toString());
             if(!tabs.isEmpty())select(tabs.get(Math.min(tabs.size()-1,Math.max(0,selected))));
         }catch(Exception ignored){}if(tabs.isEmpty())newTab(HOME);
     }
@@ -1207,6 +1161,7 @@ public class MainActivity extends Activity {
         if(current!=null&&current.canGoBack()){beginNavigation(current);current.goBack();}else super.onBackPressed();
     }
     @Override protected void onDestroy(){
+        if(transfers!=null)transfers.destroy();
         for(Runnable cancel:new ArrayList<>(navigationCancels.values()))cancel.run();navigationCancels.clear();
         boolean retained=agentClient!=null&&agentClient.retainBrowser(this,tabs,current);
         if(agentClient!=null)agentClient.releaseBrowser(this);

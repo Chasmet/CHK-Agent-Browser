@@ -37,5 +37,5 @@ public final class BrowserStore {
             preferences.edit().putString(key,b.toString()).apply();
         } catch(Exception ignored){}
     }
-    public void clearHistory(){ preferences.edit().remove("history").apply(); }
+    public void clearHistory(){ BrowserTabShelf.clearClosed();preferences.edit().remove("history").apply(); }
 }

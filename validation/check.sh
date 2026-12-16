@@ -10,12 +10,26 @@ node --check app/src/main/assets/agent_keyboard.js
 node validation/keyboard-checks.cjs
 node --check app/src/main/assets/agent_vision.js
 node validation/vision-checks.cjs
+node validation/agent-viewport-checks.cjs
+node --check app/src/main/assets/browser_upload_watch.js
+node validation/test_browser_upload_watch.cjs
 
 javac -d "$task_tmp" app/src/main/java/com/chk/agentbrowser/WorkspacePaths.java validation/WorkspacePathChecks.java
 java -cp "$task_tmp" WorkspacePathChecks "$task_tmp/workspace"
 
-javac -d "$task_tmp" app/src/main/java/com/chk/agentbrowser/BrowserPolicy.java app/src/main/java/com/chk/agentbrowser/TransferLimits.java validation/CapacityPolicyChecks.java
+browser_src=app/src/main/java/com/chk/agentbrowser
+javac -d "$task_tmp" \
+    "$browser_src/BrowserPolicy.java" "$browser_src/BrowserTabIndex.java" \
+    "$browser_src/TransferLimits.java" "$browser_src/WorkspaceImportCheck.java" \
+    "$browser_src/RangeResponse.java" "$browser_src/TransferMeter.java" \
+    validation/CapacityPolicyChecks.java validation/BrowserTabIndexChecks.java \
+    validation/WorkspaceImportChecks.java validation/RangeResponseChecks.java \
+    validation/TransferMeterChecks.java
 java -cp "$task_tmp" CapacityPolicyChecks
+java -cp "$task_tmp" com.chk.agentbrowser.BrowserTabIndexChecks
+java -cp "$task_tmp" com.chk.agentbrowser.WorkspaceImportChecks
+java -cp "$task_tmp" com.chk.agentbrowser.RangeResponseChecks
+java -cp "$task_tmp" com.chk.agentbrowser.TransferMeterChecks
 
 node validation/test_scheduled_receipt.cjs
 

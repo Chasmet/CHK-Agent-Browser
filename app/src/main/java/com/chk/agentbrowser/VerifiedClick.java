@@ -30,7 +30,8 @@ public final class VerifiedClick {
         final Runnable observation=this::probe;
         final java.util.concurrent.atomic.AtomicBoolean done=new java.util.concurrent.atomic.AtomicBoolean();
         WebView web;
-        String condition, expectedUrl;
+        String condition, expectedUrl, originalUrl;
+        long originalDocument;
         boolean urlOnly, attempted, acknowledged, reconciling;
         long reconcileUntil;
         int observationNumber;
@@ -48,8 +49,19 @@ public final class VerifiedClick {
         Object sent(){return acknowledged?Boolean.TRUE:attempted?JSONObject.NULL:Boolean.FALSE;}
         void prepare(WebView target,String proof,boolean onlyUrl,String url){
             web=target;condition=proof;expectedUrl=url;
+            originalDocument=BrowserWebState.documentVersion(target);
+            originalUrl=target.getUrl()==null?"":target.getUrl();
             // Native URL proof must also be a transition: getUrl() can lead the DOM.
             urlOnly=onlyUrl&&(target.getUrl()==null||!target.getUrl().contains(url));
+        }
+        // Check at every asynchronous boundary before dispatch. A reload can
+        // keep the exact same URL while replacing the original document.
+        boolean sameDocument(){
+            if(!isActive()||attempted)return false;
+            if(BrowserWebState.alive(web)&&originalDocument==BrowserWebState.documentVersion(web)
+                &&originalUrl.equals(web.getUrl()==null?"":web.getUrl()))return true;
+            finish(false,result("stale_target",false,false,"La page a changé pendant la vérification. Aucun clic envoyé."));
+            return false;
         }
         void attempting(){
             if(attempted)return;
@@ -160,7 +172,7 @@ public final class VerifiedClick {
         callback.prepare(web,condition,
             observedCondition==null&&!expectedUrl.isEmpty()&&expectedSelector.isEmpty()&&expectedText.isEmpty(),expectedUrl);
         final long start=SystemClock.elapsedRealtime();
-        final String originalUrl=web.getUrl()==null?"":web.getUrl();
+        final String originalUrl=callback.originalUrl;
         final SharedPreferences receipts=!receiptId.isEmpty()
                 ?web.getContext().getApplicationContext().getSharedPreferences("chk-click-once-v1",0):null;
         final String semanticGuard,semanticIdentity;
@@ -201,12 +213,9 @@ public final class VerifiedClick {
         }
         final Runnable[] waitButton=new Runnable[1];
         waitButton[0]=()->{
-            if(!callback.isActive()||!BrowserWebState.alive(web))return;
-            if(waitEnabled && !originalUrl.equals(web.getUrl())){
-                callback.finish(false,"Page changée pendant l'attente : aucun clic.");return;
-            }
+            if(!callback.sameDocument())return;
             web.evaluateJavascript(condition,before->{
-                if(!callback.isActive()||!BrowserWebState.alive(web))return;
+                if(!callback.sameDocument())return;
                 String state=value(before);
                 if("DONE".equals(state)){
                     callback.finish(true,result("already_satisfied",false,observedCondition!=null,"Condition déjà satisfaite avant la demande : aucun clic supplémentaire, aucun geste envoyé."));return;
@@ -216,7 +225,7 @@ public final class VerifiedClick {
                 }
                 if(!waitEnabled){clickOnce(web,selector,callback,receipts,receiptId,fingerprint,semanticGuard);return;}
                 web.evaluateJavascript(BrowserScripts.clickState(JSONObject.quote(selector)),raw->{
-                    if(!callback.isActive()||!BrowserWebState.alive(web))return;
+                    if(!callback.sameDocument())return;
                     String status=value(raw);
                     if("READY".equals(status)){
                         clickOnce(web,selector,callback,receipts,receiptId,fingerprint,semanticGuard);
@@ -233,7 +242,7 @@ public final class VerifiedClick {
 
     private static void clickOnce(WebView web,String selector,DeadlineCallback callback,
                                   SharedPreferences receipts,String receiptId,String fingerprint,String semanticGuard){
-        if(!callback.isActive()||!BrowserWebState.alive(web))return;
+        if(!callback.sameDocument())return;
         // Fail closed if Android is interrupted between dispatch and confirmation.
         if(receipts!=null && !receipts.edit().putString(receiptId,fingerprint).commit()){
             callback.finish(false,"Journal d'idempotence indisponible : aucun clic envoyé.");return;
@@ -242,7 +251,14 @@ public final class VerifiedClick {
         // Following a link can destroy the old JS context (and its click callback).
         // Observe the destination independently; never dispatch the click again.
         callback.scheduleObservation(150L);
-        web.evaluateJavascript(BrowserScripts.click(JSONObject.quote(selector),semanticGuard),raw->{
+        // Repeat the document/scope guard inside the script, immediately
+        // before click(), including when scrolling changes the target.
+        String guard="function(el){return el.isConnected!==false&&inScope(el)"
+            +"&&!el.matches(':disabled,[aria-disabled=true],[aria-busy=true]')"
+            +"&&!el.closest('[inert],[aria-hidden=true],[aria-disabled=true]')"
+            +(callback.originalUrl.isEmpty()?"":"&&location.href===(new URL("+JSONObject.quote(callback.originalUrl)+")).href")
+            +(semanticGuard==null?"":"&&("+semanticGuard+")(el)")+";}";
+        web.evaluateJavascript(BrowserScripts.click(JSONObject.quote(selector),guard),raw->{
             if(!callback.isActive())return;
             if(raw==null||"null".equals(raw))return; // No acknowledgement during navigation.
             String clicked=value(raw);

@@ -14,6 +14,7 @@ import java.util.concurrent.Executors;
 /** Observe, input, observe again inside CHK. Independent tabs can progress concurrently. */
 final class AgentControl {
     private static final long MAX_AGE=45000L;
+    private static final long VERIFY_DEFAULT=5000L,VERIFY_MAX=15000L;
     private static final LinkedHashMap<String,Snapshot> OBSERVATIONS=new LinkedHashMap<>();
     private static final Map<String,String> LOCKS=new HashMap<>(),REQUESTS=new HashMap<>();
     private static final java.util.concurrent.ExecutorService STORE=Executors.newSingleThreadExecutor();
@@ -37,6 +38,8 @@ final class AgentControl {
             .put("tab_targeting","tab_id, sans changer l'onglet affiché")
             .put("same_target_inputs","exclusive; native input excludes other input gestures")
             .put("action_receipts",true).put("automatic_after_observation",true)
+            .put("coordinate_spaces",new JSONArray(Arrays.asList("view","view_pixels","image","image_pixels")))
+            .put("verification_timeout_ms",VERIFY_DEFAULT).put("max_verification_timeout_ms",VERIFY_MAX)
             .put("pixels","real window or CHK private display pixels; timeout/unsupported devices return explicit DOM/cache fallback")
             .put("transport","desktop / tool=control; serveur 1.0.4 compatible");
     }
@@ -85,6 +88,9 @@ final class AgentControl {
         observeAt(app,web,p,cb);
     }
     private static void observeAt(Context app,WebView web,JSONObject p,AgentClient.ResultCallback cb)throws Exception{
+        observeAt(app,web,p,cb,true);
+    }
+    private static void observeAt(Context app,WebView web,JSONObject p,AgentClient.ResultCallback cb,boolean remember)throws Exception{
         String target=p.optString("target","native");View root=AgentVision.target(p,web);
         AgentVision.execute(app,web,new JSONObject(p.toString()).put("tool","vision"),wrap(cb,(ok,text)->{
             if(!cb.isActive())return;if(!ok){cb.finish(false,text);return;}
@@ -98,20 +104,31 @@ final class AgentControl {
                         if(!keyOk)throw new Exception("Clavier non observable : "+keyboard);
                         if(AgentVision.target(p,web)!=root||!AgentVision.context(root).equals(context))throw new Exception("Écran changé pendant l'observation.");
                         info.put("keyboard",new JSONObject(keyboard));String tab=web==null?"":BrowserTabIds.id(web);
-                        Snapshot snapshot=new Snapshot(root,web,target,tab,info);
-                        Iterator<Snapshot> iterator=OBSERVATIONS.values().iterator();while(iterator.hasNext())if(SystemClock.elapsedRealtime()-iterator.next().created>MAX_AGE)iterator.remove();
-                        while(OBSERVATIONS.size()>=64)OBSERVATIONS.remove(OBSERVATIONS.keySet().iterator().next());
-                        OBSERVATIONS.put(snapshot.id,snapshot);
-                        cb.finish(true,info.put("observation_id",snapshot.id).put("tab_id",tab).put("expires_in_ms",MAX_AGE).toString());
+                        info.put("tab_id",tab);
+                        if(remember)retain(root,web,info);
+                        cb.finish(true,info.toString());
                     }catch(Exception e){cb.finish(false,message(e));}
                 }));
             }catch(Exception e){cb.finish(false,message(e));}
         }));
     }
+    // Internal polling must not evict other tabs' observations (64-entry cap).
+    private static void retain(View root,WebView web,JSONObject info)throws Exception{
+        Snapshot snapshot=new Snapshot(root,web,info.getString("target"),info.getString("tab_id"),info);
+        Iterator<Snapshot> iterator=OBSERVATIONS.values().iterator();
+        while(iterator.hasNext())if(SystemClock.elapsedRealtime()-iterator.next().created>MAX_AGE)iterator.remove();
+        while(OBSERVATIONS.size()>=64)OBSERVATIONS.remove(OBSERVATIONS.keySet().iterator().next());
+        OBSERVATIONS.put(snapshot.id,snapshot);
+        info.put("observation_id",snapshot.id).put("expires_in_ms",MAX_AGE);
+    }
     private static void act(Context app,JSONObject p,AgentClient.ResultCallback cb)throws Exception{
         String id=p.optString("id","");if(!id.matches("[A-Za-z0-9_-]{1,80}"))throw new Exception("Chaque action exige un id stable (80 caractères maximum).");
         JSONObject input=p.getJSONObject("input");String tool=input.optString("tool");
         if(!tool.equals("pointer")&&!tool.equals("keyboard"))throw new Exception("L'entrée doit être pointer ou keyboard.");
+        if(p.has("expect")&&p.optJSONObject("expect")==null)throw new Exception("Condition attendue invalide. Aucun geste envoyé.");
+        if(p.has("verification_timeout_ms")&&(!(p.opt("verification_timeout_ms") instanceof Number)
+            ||p.optLong("verification_timeout_ms")<250L||p.optLong("verification_timeout_ms")>VERIFY_MAX))
+            throw new Exception("Délai de vérification attendu entre 250 et 15 000 ms.");
         JSONObject expect=p.optJSONObject("expect");if(expect!=null){if(expect.length()==0)throw new Exception("Résultat attendu vide.");
             Iterator<String> keys=expect.keys();while(keys.hasNext()){String key=keys.next();if(!Arrays.asList("text_contains","url_contains","field_value").contains(key)||!(expect.get(key) instanceof String)||!key.equals("field_value")&&expect.getString(key).isEmpty())throw new Exception("Vérification attendue : text_contains, url_contains ou field_value.");}
         }
@@ -166,8 +183,10 @@ final class AgentControl {
                     JSONObject result;try{result=new JSONObject(text);}catch(Exception ignored){result=new JSONObject().put("message",text);}
                     boolean sent=ok&&result.optBoolean("ok",true);JSONObject inputResult=result;
                     long started=SystemClock.elapsedRealtime();
-                    new AfterAction(app,p,this,cb,snapshot,id,lane,journal,saved,finished,
-                        interrupted,sent,inputResult,started).read(p.optBoolean("capture_after",false)&&(!sent||!p.has("expect")));
+                    AfterAction after=new AfterAction(app,p,this,cb,snapshot,id,lane,journal,saved,finished,
+                        interrupted,sent,inputResult,started);
+                    if(sent&&!p.has("expect"))WorkspaceCommands.UI.postDelayed(()->after.read(false),180L);
+                    else after.read(!sent&&p.optBoolean("capture_after",false));
                 }catch(Exception e){if(finished.compareAndSet(false,true))complete(journal,saved,cb,lane,id,false,null,message(e));}
             }
         };
@@ -206,7 +225,7 @@ final class AgentControl {
         final Context app;final JSONObject p,saved,inputResult;final AgentClient.ResultCallback guard,cb;
         final Snapshot snapshot;final String id,lane;final File journal;
         final java.util.concurrent.atomic.AtomicBoolean finished;final Runnable interrupted;
-        final boolean sent;final long started;int checks;
+        final boolean sent;final long started,timeout;int checks;
         AfterAction(Context app,JSONObject p,AgentClient.ResultCallback guard,AgentClient.ResultCallback cb,
                     Snapshot snapshot,String id,String lane,File journal,JSONObject saved,
                     java.util.concurrent.atomic.AtomicBoolean finished,Runnable interrupted,
@@ -214,6 +233,7 @@ final class AgentControl {
             this.app=app;this.p=p;this.guard=guard;this.cb=cb;this.snapshot=snapshot;this.id=id;this.lane=lane;
             this.journal=journal;this.saved=saved;this.finished=finished;this.interrupted=interrupted;
             this.sent=sent;this.inputResult=inputResult;this.started=started;
+            timeout=p.optLong("verification_timeout_ms",VERIFY_DEFAULT);
         }
         void read(boolean capture){
             if(!guard.isActive())return;
@@ -230,18 +250,24 @@ final class AgentControl {
                         JSONObject after=seen?new JSONObject(text):new JSONObject().put("observation_error",text);
                         long elapsed=SystemClock.elapsedRealtime()-started;
                         boolean confirmed=sent&&seen&&p.has("expect")&&matches(p.getJSONObject("expect"),after,p.getJSONObject("input"));
-                        if(!capture&&sent&&!confirmed&&p.has("expect")&&elapsed<5000L){
+                        if(!capture&&sent&&!confirmed&&p.has("expect")&&elapsed<timeout){
                             long interval=elapsed<600L?50L:elapsed<1500L?120L:400L;
-                            WorkspaceCommands.UI.postDelayed(()->read(false),Math.min(interval,5000L-elapsed));
+                            WorkspaceCommands.UI.postDelayed(()->read(false),Math.min(interval,timeout-elapsed));
+                            return;
+                        }
+                        if(!capture&&sent&&!p.has("expect")&&checks==1&&elapsed<550L
+                            &&(!seen||snapshot.revision.equals(after.optString("revision")))){
+                            WorkspaceCommands.UI.postDelayed(()->read(false),550L-elapsed);
                             return;
                         }
                         if(!capture&&p.optBoolean("capture_after",false)){
                             read(true);
                             return;
                         }
+                        if(seen)retain(AgentVision.target(params,web),web,after);
                         finish(after,confirmed,elapsed);
                     }catch(Exception e){fail(e);}
-                }));
+                }),false);
             }catch(Exception e){fail(e);}
         }
         private void finish(JSONObject after,boolean confirmed,long elapsed)throws Exception{
@@ -251,7 +277,11 @@ final class AgentControl {
                 .put("effect_uncertain",!confirmed).put("outcome_confirmed",confirmed)
                 .put("verified",confirmed).put("retry_command",false)
                 .put("verification_ms",elapsed).put("verification_checks",checks)
+                .put("verification_status",!sent?"input_unconfirmed":confirmed?"matched":!p.has("expect")?"no_condition":
+                    after.has("observation_error")?"observation_error":"not_matched")
                 .put("input_result",inputResult).put("after",after);
+            if(after.has("revision"))out.put("screen_changed",!snapshot.revision.equals(after.optString("revision")));
+            if(!confirmed)out.put("next_step","Observer le résultat sans répéter le geste.");
             if(!finished.compareAndSet(false,true))return;
             WorkspaceCommands.UI.removeCallbacks(interrupted);
             complete(journal,saved,cb,lane,id,confirmed,out,null);
@@ -263,7 +293,7 @@ final class AgentControl {
                 "Observation finale impossible après geste : ne pas le répéter. "+message(e));
         }
     }
-    private static boolean matches(JSONObject expect,JSONObject after,JSONObject input)throws Exception{
+    static boolean matches(JSONObject expect,JSONObject after,JSONObject input)throws Exception{
         if(expect.has("url_contains")&&!after.optString("url").contains(expect.getString("url_contains")))return false;
         if(expect.has("text_contains")){
             StringBuilder text=new StringBuilder(after.optString("text"));JSONArray controls=after.optJSONArray("controls");
@@ -272,7 +302,15 @@ final class AgentControl {
         }
         if(expect.has("field_value")){
             JSONArray fields=after.getJSONObject("keyboard").getJSONArray("controls");boolean found=false;
-            for(int i=0;i<fields.length();i++){JSONObject field=fields.getJSONObject(i);if(field.optString("selector").equals(input.optString("selector"))&&field.optString("value").equals(expect.getString("field_value")))found=true;}
+            String selector=input.optString("selector");
+            if(selector.isEmpty())return false;
+            for(int i=0;i<fields.length();i++){
+                JSONObject field=fields.getJSONObject(i);
+                if(!selector.equals(field.optString("selector")))continue;
+                if(found||field.isNull("value")||field.optBoolean("value_truncated",false)||
+                    !field.optString("value").equals(expect.getString("field_value")))return false;
+                found=true;
+            }
             if(!found)return false;
         }
         return true;

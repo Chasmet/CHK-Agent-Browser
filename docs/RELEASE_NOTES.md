@@ -1,3 +1,12 @@
+# CHK Agent Browser · Transferts et navigation
+
+- Le menu ⋮ ouvre les téléchargements et les envois. Un appui long sur ⋮ y mène directement. La barre de suivi affiche la progression et le panneau détaille la taille, la vitesse et la durée estimée quand elles sont mesurables.
+- Android garde la main sur les téléchargements par défaut. Une option permet de mettre en pause et de reprendre pendant la session CHK si le serveur confirme la même ressource. La fermeture du processus interrompt cette option.
+- Les fichiers terminés peuvent être importés dans Fichiers. Les imports contrôlent la taille et la copie, repèrent les doublons et vérifient la structure et les CRC des AAB. Ce contrôle ne valide pas leur signature.
+- Les envois distinguent sélection, transmission, traitement et confirmation visible du site. Si l’onglet ne fournit aucune preuve, le résultat reste à vérifier.
+- Recherche et groupes d’onglets, réouverture des huit derniers onglets fermés pendant la session, favoris et historique filtrables. Jusqu’à 24 onglets.
+- Les gestes de l’agent tiennent compte du zoom et de la partie visible des pages. Une page remplacée invalide les gestes en attente.
+
 # CHK Browser · Lecteur GLB natif
 
 - Un appui sur un fichier GLB dans Fichiers ouvre maintenant un lecteur 3D intégré à CHK, avec textures, rotation au doigt, zoom à deux doigts et recentrage.

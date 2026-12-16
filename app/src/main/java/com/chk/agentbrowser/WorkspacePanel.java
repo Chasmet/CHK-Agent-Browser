@@ -5,9 +5,6 @@ import android.app.AlertDialog;
 import android.content.ClipData;
 import android.content.Intent;
 import android.net.Uri;
-import android.os.Environment;
-import android.provider.OpenableColumns;
-import android.database.Cursor;
 import android.text.Editable;
 import android.text.TextWatcher;
 import android.view.View;
@@ -907,13 +904,15 @@ public final class WorkspacePanel {
             work(()->WorkspacePhoneExport.save(a.getApplicationContext(),paths,destination));
             return true;
         }
-        if(request==IMPORT){java.util.List<Uri> uris=new java.util.ArrayList<>();if(data.getClipData()!=null){for(int i=0;i<Math.min(50,data.getClipData().getItemCount());i++)uris.add(data.getClipData().getItemAt(i).getUri());}else if(data.getData()!=null)uris.add(data.getData());String requestedFolder=importFolder,requestedCategory=importCategory;
-            work(()->{WorkspaceStore s=new WorkspaceStore(a);String destination=WorkspaceCategoryView.destination(s,requestedCategory,requestedFolder);int count=0;java.util.List<String> failures=new java.util.ArrayList<>();
-                for(Uri u:uris){try{String name="Fichier-"+System.nanoTime();try(Cursor c=a.getContentResolver().query(u,new String[]{OpenableColumns.DISPLAY_NAME},null,null,null)){if(c!=null&&c.moveToFirst())name=c.getString(0);}
-                    File parent=WorkspacePaths.resolve(new File(a.getFilesDir(),"workspace"),destination,true);
-                    String path=WorkspacePaths.child(destination,FileNames.available(parent,name,null));s.importUri(u,path);count++;
-                }catch(Exception e){failures.add(e.getMessage()==null?"fichier inaccessible":e.getMessage());}}
-                return count+" fichier(s) importé(s)"+(failures.isEmpty()?"":" · "+failures.size()+" échec(s) : "+failures.get(0));});
+        if(request==IMPORT){
+            java.util.LinkedHashSet<Uri> uris=new java.util.LinkedHashSet<>();
+            ClipData clip=data.getClipData();
+            if(clip!=null){
+                if(clip.getItemCount()>50){toast("Sélectionne 50 fichiers maximum à la fois.");return true;}
+                for(int i=0;i<clip.getItemCount();i++)uris.add(clip.getItemAt(i).getUri());
+            }else if(data.getData()!=null)uris.add(data.getData());
+            if(uris.isEmpty()){toast("Aucun fichier sélectionné");return true;}
+            runImports(new java.util.ArrayList<>(uris),null,importFolder,importCategory);
         }else {Uri target=data.getData();String path=exportPath;work(()->{try(InputStream in=new FileInputStream(new WorkspaceStore(a).file(path));OutputStream out=a.getContentResolver().openOutputStream(target)){if(out==null)throw new IOException("Destination inaccessible");byte[] buf=new byte[32768];int n;while((n=in.read(buf))!=-1)out.write(buf,0,n);}return "Fichier exporté";});}return true;
     }
     private void editText(String path){a.startActivity(new Intent(a,FileViewerActivity.class).putExtra("path",path));}
@@ -935,21 +934,107 @@ public final class WorkspacePanel {
                 if(names.isEmpty()){toast("Aucun téléchargement terminé. Les fichiers en cours apparaîtront à la fin.");return;}
                 new AgentDialog.Builder(a).setTitle("Téléchargements terminés · importer")
                     .setItems(labels.toArray(new String[0]),(d,i)->{
-                        String name=names.get(i);
-                        if(needsCategory())chooseCategory(()->importSelectedDownload(name));
-                        else importSelectedDownload(name);
+                        importFromCenter(names.get(i));
                     }).setNegativeButton("Fermer",null).show();
             });
         });
     }
+    void importFromCenter(String name){
+        if(needsCategory())chooseCategory(()->importSelectedDownload(name));
+        else importSelectedDownload(name);
+    }
     private void importSelectedDownload(String name){
-        String targetFolder=folder,targetCategory=category;
-        work(()->{
-            WorkspaceStore s=new WorkspaceStore(a);
-            String dest=WorkspaceCategoryView.destination(s,targetCategory,targetFolder);
-            String path=WorkspacePaths.child(dest,FileNames.available(s.file(dest),name,null));
-            return s.importDownload(name,path)+" importé";
+        runImports(java.util.Collections.emptyList(),name,folder,category);
+    }
+
+    private AlertDialog importDialog;
+    private void runImports(java.util.List<Uri> uris,String download,String destFolder,String destCategory){
+        if(importDialog!=null){toast("Une importation est déjà en cours.");return;}
+        int total=download==null?uris.size():1;
+        java.util.concurrent.atomic.AtomicBoolean stop=new java.util.concurrent.atomic.AtomicBoolean();
+        LinearLayout body=new LinearLayout(a);
+        body.setOrientation(LinearLayout.VERTICAL);
+        int pad=Math.round(20*a.getResources().getDisplayMetrics().density);
+        body.setPadding(pad,pad/2,pad,0);
+        TextView item=new TextView(a),detail=new TextView(a);
+        item.setMaxLines(2);item.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
+        item.setText("Préparation…");
+        ProgressBar bar=new ProgressBar(a,null,android.R.attr.progressBarStyleHorizontal);
+        bar.setIndeterminate(true);
+        bar.setMax(100);
+        body.addView(item);body.addView(bar);body.addView(detail);
+        AlertDialog dialog=new AgentDialog.Builder(a).setTitle("Import dans Fichiers")
+            .setView(body).setCancelable(false).setNegativeButton("Annuler",null).create();
+        importDialog=dialog;
+        dialog.show();
+        dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setOnClickListener(v->{
+            stop.set(true);
+            detail.setText("Arrêt demandé…");
+            v.setEnabled(false);
         });
+        WorkspaceCommands.IO.execute(()->{
+            int added=0,reused=0;
+            java.util.List<String> errors=new java.util.ArrayList<>();
+            try{
+                WorkspaceStore store=new WorkspaceStore(a);
+                String dest=WorkspaceCategoryView.destination(store,destCategory,destFolder);
+                for(int i=0;i<total&&!stop.get();i++){
+                    String label=(i+1)+" / "+total;
+                    try{
+                        WorkspaceStore.ImportSource source=download==null?store.document(uris.get(i)):store.downloaded(download);
+                        label+=" · "+source.name;
+                        final String heading=label;
+                        WorkspaceImportCheck.Progress progress=new WorkspaceImportCheck.Progress(){
+                            long next;
+                            String last="";
+                            public void update(String phase,long done,long size)throws InterruptedIOException{
+                                if(stop.get())throw new InterruptedIOException("Import interrompu");
+                                long now=android.os.SystemClock.elapsedRealtime();
+                                if(phase.equals(last)&&now<next&&done!=size)return;
+                                last=phase;next=now+180;
+                                WorkspaceCommands.UI.post(()->{
+                                    if(disposed||stop.get()||!dialog.isShowing())return;
+                                    item.setText(heading);
+                                    bar.setIndeterminate(size<=0);
+                                    String text=phase;
+                                    if(size>0){
+                                        int percent=(int)(done*100/size);
+                                        bar.setProgress(percent);
+                                        text+=" · "+percent+" % · "+shortSize(done)+" / "+shortSize(size);
+                                    }else if(done>0)text+=" · "+shortSize(done);
+                                    detail.setText(text);
+                                });
+                            }
+                        };
+                        if(store.importSelected(source,dest,progress)==null)reused++;
+                        else added++;
+                    }catch(Exception e){
+                        if(stop.get())break;
+                        errors.add(label+" — "+(e.getMessage()==null?"Fichier inaccessible":e.getMessage()));
+                    }
+                }
+            }catch(Exception e){errors.add(e.getMessage()==null?"Dossier inaccessible":e.getMessage());}
+            String result=added+" fichier(s) importé(s) et vérifié(s)";
+            if(reused>0)result+="\n"+reused+" copie(s) identique(s) déjà présente(s).";
+            if(stop.get()&&added+reused+errors.size()<total)result+="\nImport interrompu. Les copies terminées sont conservées.";
+            if(!errors.isEmpty()){
+                result+="\n"+errors.size()+" échec(s)";
+                for(int i=0;i<Math.min(3,errors.size());i++)result+="\n"+errors.get(i);
+            }
+            final String message=result;
+            WorkspaceCommands.UI.post(()->{
+                importDialog=null;
+                if(disposed||a.isFinishing()||a.isDestroyed())return;
+                if(dialog.isShowing())dialog.dismiss();
+                if(errors.isEmpty()&&!stop.get())Toast.makeText(a,message,Toast.LENGTH_LONG).show();
+                else new AgentDialog.Builder(a).setTitle("Bilan de l’import").setMessage(message)
+                        .setPositiveButton("Fermer",null).show();
+                refresh();
+            });
+        });
+    }
+    private String shortSize(long bytes){
+        return android.text.format.Formatter.formatShortFileSize(a,bytes);
     }
 
     private void upFolder(){
@@ -984,6 +1069,7 @@ public final class WorkspacePanel {
     private void toast(String s){Toast.makeText(a,s==null?"Opération impossible":s,Toast.LENGTH_SHORT).show();}
     public void destroy(){
         disposed=true;generation++;handler.removeCallbacksAndMessages(null);
+        if(importDialog!=null){importDialog.dismiss();importDialog=null;}
         if(audioBar!=null){audioBar.destroy();audioBar=null;}
         if(recycler!=null)recycler.setAdapter(null);
     }

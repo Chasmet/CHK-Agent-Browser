@@ -14,6 +14,7 @@ import java.util.Set;
 final class CompletedDownloads {
     private CompletedDownloads(){}
     static Set<String> unavailable(Context context)throws IOException {
+        DownloadJournal.recover(context.getApplicationContext());
         DownloadManager manager=(DownloadManager)context.getSystemService(Context.DOWNLOAD_SERVICE);
         if(manager==null)throw new IOException("Gestionnaire de téléchargements indisponible");
         File root=context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS);
@@ -35,11 +36,15 @@ final class CompletedDownloads {
                     continue;
                 }
                 Uri uri=Uri.parse(local);
-                if(!"file".equals(uri.getScheme())||uri.getPath()==null)continue;
+                if(!"file".equals(uri.getScheme())||uri.getPath()==null){
+                    addName(root,rows.getString(rows.getColumnIndexOrThrow(DownloadManager.COLUMN_TITLE)),paths);
+                    continue;
+                }
                 File file=new File(uri.getPath()).getCanonicalFile();
                 if(root.getCanonicalFile().equals(file.getParentFile()))paths.add(file.getPath());
             }
         }catch(RuntimeException e){throw new IOException("État des téléchargements inaccessible",e);}
+        DownloadJournal.excludeUnverified(root,paths);
         return paths;
     }
     private static void addName(File root,String name,Set<String> paths)throws IOException {

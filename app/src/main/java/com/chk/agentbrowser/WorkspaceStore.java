@@ -125,24 +125,103 @@ public final class WorkspaceStore {
         try(Cursor c=db.query("trash",null,"id=?",new String[]{id},null,null,null)){if(!c.moveToFirst())throw new IOException("Élément introuvable");path=str(c,"path");}
         File f=file(path);if(f.exists()||!f.getParentFile().isDirectory()||!new File(trash,id).renameTo(f))throw new IOException("Restauration impossible : libère la destination et restaure le parent");db.delete("trash","id=?",new String[]{id});
     }
+    static final class ImportSource {
+        final Uri uri;
+        final String name;
+        final long size;
+        ImportSource(Uri uri,String name,long size){
+            this.uri=uri;
+            this.name=FileNames.clean(name);
+            this.size=size<0?-1:size;
+        }
+    }
+    ImportSource document(Uri uri)throws IOException{
+        if(uri==null||!"content".equals(uri.getScheme()))throw new IOException("Sélectionne un document Android.");
+        String name=null;
+        long size=-1;
+        String display=android.provider.OpenableColumns.DISPLAY_NAME,length=android.provider.OpenableColumns.SIZE;
+        try(Cursor row=app.getContentResolver().query(uri,new String[]{display,length},null,null,null)){
+            if(row!=null&&row.moveToFirst()){
+                int n=row.getColumnIndex(display),s=row.getColumnIndex(length);
+                if(n>=0&&!row.isNull(n))name=row.getString(n);
+                if(s>=0&&!row.isNull(s))size=row.getLong(s);
+            }
+        }catch(IllegalArgumentException|UnsupportedOperationException ignored){
+            // A provider can support opening a stream without supporting metadata.
+        }
+        if(name==null||name.trim().isEmpty())name="Fichier-"+System.nanoTime();
+        return new ImportSource(uri,name,size);
+    }
     public String importUri(Uri source,String path)throws Exception{
-        File target=file(path);if(target.exists()||!target.getParentFile().isDirectory())throw new IOException("Destination existante ou parent absent");
-        File temp=new File(target.getParentFile(),".import-"+UUID.randomUUID());long total=0;
-        try(InputStream in=app.getContentResolver().openInputStream(source);FileOutputStream out=new FileOutputStream(temp)){
-            if(in==null)throw new IOException("Fichier inaccessible");byte[] buf=new byte[32768];int n;
-            while((n=in.read(buf))!=-1){total+=n;if(total% (16L*1024*1024)<n)TransferLimits.requireSpace(temp,n);if(total>MAX_IMPORT)throw new IOException("Fichier supérieur à 6 Go");out.write(buf,0,n);}out.getFD().sync();
-        }catch(Exception e){temp.delete();throw e;}
-        if(target.exists()||!temp.renameTo(target)){temp.delete();throw new IOException("Enregistrement impossible");}return path;
+        ImportSource item;
+        if(source!=null&&"file".equals(source.getScheme())&&source.getPath()!=null){
+            File f=new File(source.getPath());
+            item=new ImportSource(source,f.getName(),f.length());
+        }else item=document(source);
+        return stage(item,path,false,WorkspaceImportCheck.SILENT);
+    }
+    /** For explicit API destinations retain the no-overwrite contract. The picker may
+     * reuse an identical file (null result) or choose a free numbered name. */
+    String importSelected(ImportSource source,String folder,WorkspaceImportCheck.Progress progress)throws Exception{
+        return stage(source,WorkspacePaths.child(folder,source.name),true,progress);
+    }
+    private static boolean cleanedStaging;
+    private static synchronized File newStage(File files)throws IOException{
+        File dir=new File(files,".workspace-imports");
+        if(!dir.isDirectory()&&!dir.mkdirs())throw new IOException("Stockage temporaire indisponible.");
+        if(!cleanedStaging){
+            // A killed process cannot execute finally. Ignore recent files from other workers.
+            File[] old=dir.listFiles();
+            long before=System.currentTimeMillis()-24L*60*60*1000;
+            if(old!=null)for(File f:old)if(f.isFile()&&f.getName().startsWith("chk-import-")
+                &&f.getName().endsWith(".part")&&f.lastModified()<before)f.delete();
+            cleanedStaging=true;
+        }
+        return File.createTempFile("chk-import-",".part",dir);
+    }
+    private String stage(ImportSource source,String path,boolean autoName,WorkspaceImportCheck.Progress progress)throws Exception{
+        File target=file(path),parent=target.getParentFile();
+        if((!autoName&&target.exists())||!parent.isDirectory())throw new IOException("Destination existante ou parent absent.");
+        // Staging outside workspace also protects a long copy from a folder move.
+        File temp=newStage(app.getFilesDir());
+        try{
+            byte[] digest;
+            String name=source.name.toLowerCase(Locale.ROOT).endsWith(".aab")?source.name:target.getName();
+            progress.update("Ouverture de la source",0,-1);
+            try(InputStream in=app.getContentResolver().openInputStream(source.uri)){
+                digest=WorkspaceImportCheck.copy(in,temp,name,source.size,progress);
+            }
+            if(autoName){
+                if(WorkspaceImportCheck.duplicate(parent,target.getName(),temp.length(),digest,progress)!=null)return null;
+                String folder=path.substring(0,Math.max(0,path.lastIndexOf('/')));
+                path=WorkspacePaths.child(folder,FileNames.available(parent,target.getName(),null));
+                target=file(path);
+            }
+            progress.update("Enregistrement",0,-1);
+            if(!target.getParentFile().equals(parent)||!temp.isFile())throw new IOException("Le dossier ou le fichier temporaire a changé.");
+            // link(2) publishes the checked bytes atomically and never replaces an existing name.
+            try{android.system.Os.link(temp.getAbsolutePath(),target.getAbsolutePath());}
+            catch(android.system.ErrnoException e){
+                throw new IOException(target.exists()?"Destination déjà occupée. Aucun écrasement.":"Enregistrement impossible. Vérifie le stockage.",e);
+            }
+            return path;
+        }finally{temp.delete();}
     }
     public JSONArray downloads()throws Exception{
         File dir=app.getExternalFilesDir(android.os.Environment.DIRECTORY_DOWNLOADS);JSONArray rows=new JSONArray();
         Set<String> unavailable=CompletedDownloads.unavailable(app);File[] files=dir==null?null:dir.listFiles();
         if(files!=null){java.util.Arrays.sort(files,(a,b)->Long.compare(b.lastModified(),a.lastModified()));for(File f:files){if(rows.length()>=100)break;if(CompletedDownloads.ready(f,unavailable))rows.put(new JSONObject().put("name",f.getName()).put("size",f.length()));}}return rows;
     }
-    public String importDownload(String name,String destination)throws Exception{
-        if(name.contains("/"))throw new IOException("Nom invalide");File dir=app.getExternalFilesDir(android.os.Environment.DIRECTORY_DOWNLOADS);if(dir==null)throw new IOException("Stockage indisponible");File source=WorkspacePaths.resolve(dir,name,false);
+    ImportSource downloaded(String name)throws Exception{
+        if(name.contains("/"))throw new IOException("Nom invalide");
+        File dir=app.getExternalFilesDir(android.os.Environment.DIRECTORY_DOWNLOADS);
+        if(dir==null)throw new IOException("Stockage indisponible");
+        File source=WorkspacePaths.resolve(dir,name,false);
         if(!CompletedDownloads.ready(source,CompletedDownloads.unavailable(app)))throw new IOException("Téléchargement non terminé ou fichier inaccessible");
-        return importUri(Uri.fromFile(source),destination);
+        return new ImportSource(Uri.fromFile(source),source.getName(),source.length());
+    }
+    public String importDownload(String name,String destination)throws Exception{
+        return stage(downloaded(name),destination,false,WorkspaceImportCheck.SILENT);
     }
     public JSONObject preview(String path)throws Exception{
         if(!AgentClient.get(app).isPreviewAllowed())throw new IOException("Active le partage d’aperçus dans Réglages");

@@ -92,7 +92,7 @@ public final class BrowserNativeUploader {
                         || !ownAuthority.equals(uri.getAuthority()))
                     throw new Exception("Seuls les fichiers CHK explicitement préparés sont autorisés.");
                 try(android.database.Cursor c=context.getContentResolver().query(uri,
-                    new String[]{android.provider.OpenableColumns.SIZE},null,null,null)) {
+                    new String[]{android.provider.OpenableColumns.DISPLAY_NAME,android.provider.OpenableColumns.SIZE},null,null,null)) {
                     if(c==null || !c.moveToFirst())throw new Exception("Fichier local illisible.");
                     int ix=c.getColumnIndex(android.provider.OpenableColumns.SIZE);
                     if(ix<0 || c.isNull(ix) || c.getLong(ix)<=0)

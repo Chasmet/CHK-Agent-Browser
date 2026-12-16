@@ -35,6 +35,8 @@ final class AgentVision {
         String target=p.optString("target","native");
         if(target.equals("native"))return NativeKeyboard.window().getDecorView();
         if(!target.equals("web")||!BrowserWebState.alive(web))throw new Exception("Écran CHK ou onglet web indisponible.");
+        if(!p.optString("tab_id").isEmpty()&&!BrowserTabIds.id(web).equals(p.optString("tab_id")))
+            throw new Exception("Onglet différent de la cible demandée. Observer à nouveau.");
         String host=p.optString("expected_host","");
         if(!host.isEmpty()&&!host.equalsIgnoreCase(android.net.Uri.parse(web.getUrl()==null?"":web.getUrl()).getHost()))throw new Exception("Le site a changé.");
         return web;
@@ -52,6 +54,7 @@ final class AgentVision {
         String text=protectedView?"":v instanceof TextView?((TextView)v).getText().toString():"";
         String label=v.getContentDescription()==null?"":v.getContentDescription().toString();
         revision.append(v.getClass().getSimpleName()).append(':').append(x).append(',').append(y).append(',').append(w).append(',').append(h).append(':').append(v.getScrollX()).append(':').append(v.getScrollY()).append(':').append(v.isEnabled()).append(':').append(clip(text,400));
+        if(!protectedView)revision.append(':').append(clip(label,120)).append(':').append(v.isClickable()).append(':').append(v.isSelected());
         if(v instanceof WebView)revision.append(BrowserWebState.documentVersion((WebView)v)).append(((WebView)v).getUrl());
         if(!protectedView&&out.length()<160&&w>0&&h>0&&x+w>0&&y+h>0&&x<root.getWidth()&&y<root.getHeight()&&(!text.isEmpty()||!label.isEmpty()||v.isClickable()||v.isLongClickable())){
             String id="";try{id=v.getResources().getResourceEntryName(v.getId());}catch(Exception ignored){}
@@ -69,7 +72,9 @@ final class AgentVision {
         JSONObject out=new JSONObject().put("ok",true).put("context",context(root)).put("revision",digest(revision.toString())).put("target",root instanceof WebView?"web":"native")
             .put("width",root.getWidth()).put("height",root.getHeight()).put("image_width",Math.max(1,Math.round(root.getWidth()*scale))).put("image_height",Math.max(1,Math.round(root.getHeight()*scale)))
             .put("coordinate_space","view_pixels").put("controls",rows).put("controls_truncated",rows.length()==160).put("foreground",NativeKeyboard.foreground());
-        if(root instanceof WebView)out.put("url",((WebView)root).getUrl());else out.put("activity",NativeKeyboard.activity().getClass().getSimpleName());
+        out.put("window_visible",visibleWindow(root)).put("image_coordinate_space","image_pixels");
+        if(root instanceof WebView)out.put("url",((WebView)root).getUrl()).put("tab_id",BrowserTabIds.id((WebView)root));
+        else out.put("activity",NativeKeyboard.activity().getClass().getSimpleName());
         return out;
     }
     /** An inactive Activity can create a tab without a layout pass. DOM and
@@ -82,10 +87,11 @@ final class AgentVision {
         web.measure(View.MeasureSpec.makeMeasureSpec(width,View.MeasureSpec.EXACTLY),View.MeasureSpec.makeMeasureSpec(height,View.MeasureSpec.EXACTLY));
         web.layout(0,0,width,height);
     }
-    static void guard(View root,JSONObject p)throws Exception{
+    static String guard(View root,JSONObject p)throws Exception{
         if(!context(root).equals(p.optString("expected_context")))throw new Exception("Écran absent ou remplacé : observe l’écran avant le geste. Attendu="+p.optString("expected_context")+" ; actuel="+context(root));
         String revision=root instanceof WebView?webRevisions.get((WebView)root):inspect(root).getString("revision");
         if(!p.optString("expected_revision").isEmpty()&&!p.optString("expected_revision").equals(revision))throw new Exception("L’interface a changé : observe à nouveau avant le geste.");
+        return revision;
     }
     interface Observation{void ready(JSONObject info);void failed(String error);}
     static void observeWeb(Context app,WebView web,Observation cb){
@@ -114,8 +120,12 @@ final class AgentVision {
             web.evaluateJavascript(script,raw->{try{
                 if(!BrowserWebState.alive(web)||!expected.equals(context(web)))throw new Exception("La page a changé pendant l’observation.");
                 JSONObject dom=new JSONObject(new JSONArray("["+raw+"]").getString(0));JSONObject info=inspect(web);
-                float sx=web.getWidth()/(float)Math.max(1,dom.getDouble("css_width"));
-                float sy=web.getHeight()/(float)Math.max(1,dom.getDouble("css_height"));
+                double cssWidth=dom.getDouble("css_width"),cssHeight=dom.getDouble("css_height");
+                if(!(cssWidth>0&&cssHeight>0))throw new Exception("Zone web non visible. Réessayer après affichage de l’onglet.");
+                float sx=web.getWidth()/(float)cssWidth,sy=web.getHeight()/(float)cssHeight;
+                info.put("css_width",cssWidth).put("css_height",cssHeight)
+                    .put("viewport_x",dom.optDouble("viewport_x",0)).put("viewport_y",dom.optDouble("viewport_y",0))
+                    .put("observation_scope",dom.optString("observation_scope","document"));
                 JSONArray controls=dom.getJSONArray("controls"),cards=dom.optJSONArray("cards"),scrollables=dom.optJSONArray("scrollables");
                 scaleBounds(controls,sx,sy);scaleBounds(cards,sx,sy);scaleBounds(scrollables,sx,sy);
                 // Execution timing is telemetry, NOT page state: excluding it prevents false stale revisions.
@@ -179,7 +189,7 @@ final class AgentVision {
                     PixelCopy.OnPixelCopyFinishedListener listener=status->{
                         if(!cb.isActive()){bitmap.recycle();return;}
                         try{
-                            if(target(p,web)!=root||!context(root).equals(info.getString("context")))
+                            if(target(p,web)!=root||!context(root).equals(info.getString("context"))||!visibleWindow(root))
                                 throw new Exception("Écran remplacé pendant la capture.");
                             if(status==PixelCopy.SUCCESS){
                                 info.put("visual_verified",true);
@@ -213,7 +223,8 @@ final class AgentVision {
         info.put("capture_source","unavailable_background_webview").put("visual_verified",false)
             .put("capture_available",false).put("capture_current",false).put("capture_status","unavailable").put("reason",reason);
         JSONObject frame=webFrames.get(web);
-        if(frame!=null&&frame.optString("context").equals(info.optString("context"))
+        if(frame!=null&&frame.optString("revision").equals(info.optString("revision"))
+            &&frame.optString("context").equals(info.optString("context"))
             &&frame.optString("url").equals(info.optString("url"))){
             long age=android.os.SystemClock.elapsedRealtime()-frame.optLong("elapsed_at");
             if(age>=0&&age<=3000L){

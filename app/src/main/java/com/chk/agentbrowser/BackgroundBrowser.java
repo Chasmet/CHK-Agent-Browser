@@ -48,6 +48,7 @@ public final class BackgroundBrowser implements AgentClient.CommandHandler {
     // Armed only by an explicit owner-authorized MCP download_file action.
     private AgentClient.ResultCallback pendingDownloadCallback;
     private WebView pendingDownloadWeb;
+    private JSONObject pendingDownloadOptions;
 
     public BackgroundBrowser(Context context){
         app=context.getApplicationContext();
@@ -147,17 +148,18 @@ public final class BackgroundBrowser implements AgentClient.CommandHandler {
         web.setDownloadListener((url,userAgent,disposition,mime,length)->{
             AgentClient.ResultCallback cb=pendingDownloadCallback;
             if(cb==null||pendingDownloadWeb!=web||!cb.isActive())return;
-            pendingDownloadCallback=null;pendingDownloadWeb=null;
+            final JSONObject options=pendingDownloadOptions==null?new JSONObject():pendingDownloadOptions;
+            pendingDownloadCallback=null;pendingDownloadWeb=null;pendingDownloadOptions=null;
             if(url!=null&&url.startsWith("blob:")){
                 // Resolve only a visible HTTPS video source, never arbitrary blob bytes.
                 web.evaluateJavascript(BrowserScripts.linkUrl(JSONObject.quote("video")),raw->{
                     String source=jsResult(raw);
-                    if(BrowserPolicy.webUrl(source))downloadResolved(web,source,mime,cb);
+                    if(BrowserPolicy.webUrl(source))downloadResolved(web,source,mime,options,cb);
                     else cb.finish(false,"Téléchargement blob non disponible sans source HTTPS.");
                 });
                 return;
             }
-            downloadResolved(web,url,mime,cb);
+            downloadResolved(web,url,mime,options,cb);
         });
         BrowserViewport.apply(app,web,web.getUrl()==null?BrowserWebState.url(web):web.getUrl());
     }
@@ -429,16 +431,16 @@ public final class BackgroundBrowser implements AgentClient.CommandHandler {
             if(!url.isEmpty()){downloadResolved(web,url,args.optString("mime_type",""),args,cb);return;}
             // JS-driven download buttons have no href: arm one explicit user-requested click.
             if(pendingDownloadCallback!=null){cb.finish(false,"Un autre téléchargement est déjà attendu.");return;}
-            pendingDownloadCallback=cb;pendingDownloadWeb=web;
+            pendingDownloadCallback=cb;pendingDownloadWeb=web;pendingDownloadOptions=args;
             web.evaluateJavascript(BrowserScripts.click(JSONObject.quote(selector)),clicked->{
                 if(!"Clic effectué".equals(jsResult(clicked))&&pendingDownloadCallback==cb){
-                    pendingDownloadCallback=null;pendingDownloadWeb=null;
+                    pendingDownloadCallback=null;pendingDownloadWeb=null;pendingDownloadOptions=null;
                     cb.finish(false,"Bouton de téléchargement introuvable.");
                 }
             });
             main.postDelayed(()->{
                 if(pendingDownloadCallback==cb){
-                    pendingDownloadCallback=null;pendingDownloadWeb=null;
+                    pendingDownloadCallback=null;pendingDownloadWeb=null;pendingDownloadOptions=null;
                     cb.finish(false,"Aucun téléchargement détecté après le clic.");
                 }
             },30000L);

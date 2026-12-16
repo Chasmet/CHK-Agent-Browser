@@ -32,7 +32,8 @@ final class BrowserAutomation {
             .put("upload",new JSONObject().put("required",new JSONArray().put("id").put("expected_host").put("selector").put("files"))
                 .put("files","[{workspace_path: chemin relatif CHK}]")
                 .put("max_files",8).put("max_local_bytes",WorkspaceStore.MAX_IMPORT)
-                .put("confirmation","selected signifie reçu par le champ du site ; pas téléversé sur son serveur"))
+                .put("confirmation","selected signifie reçu par le champ du site ; pas téléversé sur son serveur")
+                .put("status","upload_status : upload_phase, upload_percent (-1 si inconnu), site_confirmation_observed. Observation du site uniquement, sans preuve serveur indépendante."))
             .put("download",new JSONObject().put("start","download_file").put("status","download_status").put("id","identifiant stable requis dans un workflow").put("workspace_path","destination facultative : vérification SHA-256 et import sans écrasement").put("size_limit",TransferLimits.MAX_FILE_BYTES).put("completion","state=completed et verified=true ; downloading signifie encore en cours"))
             .put("forms",new JSONObject().put("required",new JSONArray().put("expected_host").put("fields"))
                 .put("fields","[{selector,kind:text|check|select,value:string|boolean}]")
@@ -191,7 +192,8 @@ final class BrowserAutomation {
             state.put("state","interrupted").put("message","Session Android interrompue : réception inconnue. Inspecter le site avant une nouvelle sélection.");
             save(c,id,state);
         }
-        state.remove("process");state.remove("fingerprint");return state;
+        state.remove("process");state.remove("fingerprint");
+        BrowserUploadTracker.attach(id,state);return state;
     }
     private static void save(Context c,String id,JSONObject state)throws Exception{
         SharedPreferences prefs=jobs(c);
@@ -225,10 +227,15 @@ final class BrowserAutomation {
                 JSONObject receipt=uploadStatus(app,id);receipt.put("replayed",true);
                 cb.finish(receipt.optString("state").equals("selected"),receipt.toString());return;
             }
+            String pending=BrowserUploadTracker.pending(web,fingerprint);
+            if(pending!=null){
+                cb.finish(false,"Même sélection en cours. Aucun doublon envoyé. Vérifie upload_status avec id="+pending);return;
+            }
             JSONObject state=new JSONObject().put("id",id).put("state","preparing").put("host",host(web))
                 .put("fingerprint",fingerprint).put("process",PROCESS).put("local2",cb.isLocal2())
                 .put("local3",cb.isLocal3()).put("generation",cb.isLocal3()?Local3Client.get(app).sessionGeneration():Local2Client.get(app).sessionGeneration()).put("server_upload_verified",false);
             save(app,id,state);
+            BrowserUploadTracker progress=BrowserUploadTracker.start(web,id,files,fingerprint);
             String page=web.getUrl();long version=BrowserWebState.documentVersion(web);
             AgentClient.ResultCallback receipt=new AgentClient.ResultCallback(){
                 @Override public boolean isLocal2(){return cb.isLocal2();}
@@ -236,6 +243,7 @@ final class BrowserAutomation {
                 @Override public boolean isActive(){return BrowserWebState.alive(web)&&AgentClient.get(app).commandEnabled(cb)
                     &&(!cb.isLocal2()||(cb.isLocal3()?Local3Client.get(app).autonomousAllowed():AgentClient.get(app).isAutonomous()));}
                 @Override public void finish(boolean ok,String message){
+                    progress.selected(ok);
                     try{
                         state.put("state",ok?"selected":"unconfirmed").put("message",(message==null?"":message.substring(0,Math.min(1800,message.length()))))
                             .put("server_upload_verified",false);
@@ -246,7 +254,8 @@ final class BrowserAutomation {
             BrowserTransferManager.prepareUploads(app,files,AgentClient.get(app).deviceTokenForTransfers(),(ok,uris,message)->{
                 if(!receipt.isActive()){receipt.finish(false,"Canal arrêté pendant la préparation. Aucun nouvel envoi.");return;}
                 if(!same(web,page,version)){receipt.finish(false,"Page modifiée pendant la préparation. Aucun fichier envoyé.");return;}
-                if(!ok){receipt.finish(false,message);return;}
+                if(!ok){progress.stop("failed");receipt.finish(false,message);return;}
+                progress.watch(uris);
                 // Grok Imagine can hold the synthetic same-origin response stream open
                 // indefinitely in a background WebView. Owner-selected images are
                 // small enough for the existing bounded, serial JS file injection.
