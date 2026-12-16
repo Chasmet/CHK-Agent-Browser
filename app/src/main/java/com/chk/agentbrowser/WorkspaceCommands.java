@@ -149,6 +149,8 @@ public final class WorkspaceCommands {
                 case "files_write_text":
                     if("CutVideo/schedule_inbox.json".equals(path))
                         result=CutStudioStore.importFromAgent(app,args.getString("text"));
+                    else if(CutYoutubeManager.COMMAND.equals(path))
+                        result=CutYoutubeManager.command(app,args.getString("text"));
                     else if(CutStudioAutomation.COMMAND_PATH.equals(path))
                         result=CutStudioAutomation.submit(app,args.getString("text"));
                     else if(CutStudioAutomation.CANCEL_PATH.equals(path))

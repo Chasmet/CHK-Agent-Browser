@@ -32,6 +32,7 @@ android {
 }
 
 dependencies {
+    implementation "com.google.android.gms:play-services-auth:21.4.0"
     // Native, offline GLB renderer. Keep both AARs aligned; 1.76+ requires compileSdk 37.
     implementation "com.google.android.filament:filament-android:1.75.0"
     implementation "com.google.android.filament:gltfio-android:1.75.0"

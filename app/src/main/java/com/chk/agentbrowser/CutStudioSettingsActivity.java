@@ -22,7 +22,8 @@ public final class CutStudioSettingsActivity extends Activity {
         box(host,"Données locales","Classements, blocs-notes et cases de suivi sont conservés localement après une mise à jour signée avec la même clé.");
         action(host,"OUVRIR LA BIBLIOTHÈQUE",()->startActivity(new Intent(this,CutStudioLibraryActivity.class)));
         action(host,"VÉRIFIER LES MISES À JOUR CHK",()->startActivity(new Intent(this,SettingsActivity.class)));
-        box(host,"Réseaux sociaux","Les programmations créent des rappels Android. Une publication distante doit être confirmée sur le réseau.");
+        box(host,"Réseaux sociaux","Les rappels Android restent locaux. YouTube API peut téléverser et programmer directement sur la chaîne Google autorisée.");
+        action(host,"YOUTUBE API · CHKNOIRSHADOW / QG",()->startActivity(new Intent(this,CutYoutubeActivity.class)));
         box(host,"Confidentialité","Aucune vidéo n'est envoyée à un service externe lors du découpage local.");
     }
     private TextView text(String s,int sz,int color){TextView t=new TextView(this);t.setText(s);t.setTextColor(color);t.setTextSize(sz);return t;}

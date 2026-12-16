@@ -66,6 +66,7 @@
         <activity android:name=".SocialPublishingActivity" android:exported="false" />
         <activity android:name=".CutStudioHomeActivity" android:exported="false" />
         <activity android:name=".CutStudioLibraryActivity" android:exported="false" />
+        <activity android:name=".CutYoutubeActivity" android:exported="false" />
         <activity android:name=".CutStudioSettingsActivity" android:exported="false" />
         <activity android:name=".CutStudioActivity" android:exported="false" android:screenOrientation="portrait" />
         <!-- Private model downloader in the ordinary app process. No Tor page data or URLs cross this bridge. -->
