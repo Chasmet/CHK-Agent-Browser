@@ -1054,7 +1054,7 @@ public class MainActivity extends Activity {
     }
     private void browserMenu(){
         if(!activeSpace.equals("browser")){new AgentDialog.Builder(this).setTitle("Espace de travail").setItems(new String[]{"Réglages","Revenir au navigateur"},(d,i)->{if(i==0)startActivity(new Intent(this,SettingsActivity.class));else showSpace("browser");}).show();return;}
-        new AgentDialog.Builder(this).setTitle("Menu navigateur").setItems(new String[]{
+        AlertDialog menu=new AgentDialog.Builder(this).setTitle("Menu navigateur").setItems(new String[]{
             transfers.menuLabel(),"＋ Nouvel onglet","▣ Mes onglets","Traduire la page (EN / FR)",
             "Actualiser","Page suivante","Fermer cet onglet",
             store.hasFavorite(current==null?"":current.getUrl())?"Retirer le favori":"Ajouter aux favoris",
@@ -1084,6 +1084,7 @@ public class MainActivity extends Activity {
                 case 18:desktopModeMenu();break;
             }
         }).setNegativeButton("Fermer",null).show();
+        transfers.followMenu(menu);
     }
     private void openAgentPage(){
         String url=AgentService.latestBackgroundUrl();

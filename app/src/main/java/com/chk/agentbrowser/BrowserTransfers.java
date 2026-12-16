@@ -48,6 +48,18 @@ final class BrowserTransfers {
     private long showUntil;
     private int filter;
     private Dialog sheet;
+    private android.app.AlertDialog browserMenu;
+    void followMenu(android.app.AlertDialog menu){
+        browserMenu=menu;
+        menu.setOnDismissListener(d->{if(browserMenu==menu)browserMenu=null;});
+        refresh();
+    }
+    private void updateMenu(){
+        if(browserMenu==null||!browserMenu.isShowing())return;
+        ListView menu=browserMenu.getListView();
+        if(menu!=null&&menu.getFirstVisiblePosition()==0&&menu.getChildAt(0) instanceof TextView)
+            ((TextView)menu.getChildAt(0)).setText(menuLabel());
+    }
     private TextView storage;
     private ListView list;
     private final ArrayList<TextView> chips=new ArrayList<>();
@@ -106,17 +118,25 @@ final class BrowserTransfers {
         if(!running)return;
         if(reading){dirty=true;return;}
         reading=true;dirty=false;
-        boolean needStorage=sheet!=null;
+        final boolean needStorage=sheet!=null;
+        final String recent=last;
         Context app=a.getApplicationContext();
         READ.execute(()->{
             Map<String,JSONObject> downloads=new LinkedHashMap<>();
             long free=-1;
             try{
-                for(JSONObject job:DownloadJournal.snapshot())downloads.put(job.optString("id"),job);
+                for(JSONObject job:DownloadJournal.snapshot()){
+                    String key=job.optString("id");
+                    // Off the main thread, skip inactive history unless the panel needs it.
+                    if(needStorage||recent.equals("d"+key)||!DownloadJournal.terminal(job.optString("state")))
+                        downloads.put(key,job);
+                }
                 JSONArray live=BrowserResumable.rows(app);
                 for(int i=0;i<live.length();i++){
                     JSONObject job=live.getJSONObject(i);
-                    if(!downloads.containsKey(job.optString("id")))downloads.put(job.optString("id"),job);
+                    String key=job.optString("id");
+                    if(!downloads.containsKey(key)&&(needStorage||recent.equals("d"+key)||!DownloadJournal.terminal(job.optString("state"))))
+                        downloads.put(key,job);
                 }
                 if(needStorage){
                     File root=app.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS);
@@ -133,7 +153,7 @@ final class BrowserTransfers {
                 JSONArray uploads=BrowserUploadTracker.rows(a);
                 for(int i=0;i<uploads.length();i++)all.add(new Row(uploads.optJSONObject(i),true));
                 Collections.sort(all,(x,y)->x.active==y.active?Long.compare(y.time,x.time):x.active?-1:1);
-                int active=updateStrip();
+                int active=updateStrip();updateMenu();
                 if(sheet!=null)render(false);
                 ui.postDelayed(tick,dirty?50:active>0?1000:sheet!=null?2300:3500);
             });
@@ -182,6 +202,8 @@ final class BrowserTransfers {
                 }
             }else meters.remove(id);
             if("paused".equals(state)&&!reason.isEmpty())text+="\n"+reason;
+            if(id.startsWith("range-")&&"downloading".equals(state)&&!item.optBoolean("resumable")&&count>0)
+                text+="\nReprise non confirmée par le serveur";
             detail=text;
         }
     }
@@ -195,10 +217,11 @@ final class BrowserTransfers {
         long now=SystemClock.elapsedRealtime();
         if(first!=null){
             last=(first.upload?"u":"d")+first.id;showUntil=now+6500;
-            summary=n>1?n+" actifs":first.percent>=0?first.percent+" %":first.label;
+            summary=n>1?n+" actifs":first.percent>=0&&first.percent<100&&!first.state.equals("paused")?
+                first.percent+" %":first.label;
         }else{
             summary="";
-            if(now<showUntil)first=ended;
+            if(now<showUntil)first=ended;else last="";
         }
         if(first==null){strip.setVisibility(View.GONE);return n;}
         String hint=(first.upload?"↑  ":"↓  ")+(n>1?n+" actifs  ·  ":"")
