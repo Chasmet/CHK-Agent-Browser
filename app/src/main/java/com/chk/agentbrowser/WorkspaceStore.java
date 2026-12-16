@@ -112,18 +112,117 @@ public final class WorkspaceStore {
     public void move(String from,String to)throws IOException{
         File a=file(from),b=file(to);if(!a.exists()||b.exists()||!b.getParentFile().isDirectory()||b.getPath().startsWith(a.getPath()+File.separator)||!a.renameTo(b))throw new IOException("Déplacement impossible : destination existante ou invalide");
     }
+    private static final Object TRASH_LOCK=new Object();
     public String trash(String path)throws Exception{
-        File f=file(path);if(!f.exists())throw new IOException("Élément introuvable");String id=UUID.randomUUID().toString();
-        ContentValues v=new ContentValues();v.put("id",id);v.put("path",path);v.put("updated",System.currentTimeMillis());
-        db.insertOrThrow("trash",null,v);if(!f.renameTo(new File(trash,id))){db.delete("trash","id=?",new String[]{id});throw new IOException("Mise en corbeille impossible");}return id;
+        synchronized(TRASH_LOCK){
+            File f=file(path);if(!f.exists())throw new IOException("Élément introuvable");String id=UUID.randomUUID().toString();
+            ContentValues v=new ContentValues();v.put("id",id);v.put("path",path);v.put("updated",System.currentTimeMillis());
+            db.insertOrThrow("trash",null,v);
+            if(!f.renameTo(new File(trash,id))){db.delete("trash","id=?",new String[]{id});throw new IOException("Mise en corbeille impossible");}return id;
+        }
     }
+    /** Keep the existing MCP list contract; the native trash browser has its own complete inventory. */
     public JSONArray trashList()throws Exception{
-        JSONArray rows=new JSONArray();try(Cursor c=db.query("trash",null,null,null,null,null,"updated DESC","100")){while(c.moveToNext())rows.put(new JSONObject().put("id",str(c,"id")).put("path",str(c,"path")));}return rows;
+        synchronized(TRASH_LOCK){
+            JSONArray rows=new JSONArray();try(Cursor c=db.query("trash",null,null,null,null,null,"updated DESC","100")){
+                while(c.moveToNext())rows.put(new JSONObject().put("id",str(c,"id")).put("path",str(c,"path")));
+            }return rows;
+        }
+    }
+    private File trashedFile(String id)throws IOException{
+        if(id==null||!id.matches("[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}"))throw new IOException("Identifiant de corbeille invalide");
+        File f=new File(trash,id);
+        if(!f.getParentFile().getCanonicalFile().equals(trash.getCanonicalFile()))throw new IOException("Chemin de corbeille invalide");
+        return f;
+    }
+    private String trashedPath(String id)throws Exception{
+        try(Cursor c=db.query("trash",null,"id=?",new String[]{id},null,null,null)){
+            if(!c.moveToFirst())throw new IOException("Élément introuvable dans la corbeille");return str(c,"path");
+        }
     }
     public void restore(String id)throws Exception{
-        if(!id.matches("[a-f0-9-]{36}"))throw new IOException("Identifiant invalide");String path;
-        try(Cursor c=db.query("trash",null,"id=?",new String[]{id},null,null,null)){if(!c.moveToFirst())throw new IOException("Élément introuvable");path=str(c,"path");}
-        File f=file(path);if(f.exists()||!f.getParentFile().isDirectory()||!new File(trash,id).renameTo(f))throw new IOException("Restauration impossible : libère la destination et restaure le parent");db.delete("trash","id=?",new String[]{id});
+        synchronized(TRASH_LOCK){
+            File source=trashedFile(id);String path=trashedPath(id);File target=file(path);
+            if(target.exists()||!target.getParentFile().isDirectory()||!source.renameTo(target))
+                throw new IOException("Restauration impossible : libère la destination ou restaure le dossier parent.");
+            db.delete("trash","id=?",new String[]{id});
+        }
+    }
+    /** Complete trash inventory. No fixed 100-entry cap. Sizes are read off the UI thread. */
+    public JSONArray trashEntries()throws Exception{
+        synchronized(TRASH_LOCK){
+            JSONArray rows=new JSONArray();
+            try(Cursor c=db.query("trash",null,null,null,null,null,"updated DESC, id ASC")){
+                while(c.moveToNext()){
+                    String id=str(c,"id"),path=str(c,"path");File f=trashedFile(id);
+                    boolean directory=false,present=false;long size=-1;
+                    try{
+                        android.system.StructStat st=trashStat(f);
+                        present=st!=null;directory=present&&android.system.OsConstants.S_ISDIR(st.st_mode);
+                        if(present)size=measureTrash(f);
+                    }catch(IOException ignored){}
+                    rows.put(new JSONObject().put("id",id).put("path",path).put("updated",c.getLong(c.getColumnIndexOrThrow("updated")))
+                        .put("directory",directory).put("present",present).put("size",size));
+                }
+            }return rows;
+        }
+    }
+    private static android.system.StructStat trashStat(File f)throws IOException{
+        try{return android.system.Os.lstat(f.getAbsolutePath());}
+        catch(android.system.ErrnoException e){
+            if(e.errno==android.system.OsConstants.ENOENT)return null;
+            throw new IOException("Impossible de lire un élément de la corbeille",e);
+        }
+    }
+    private void assertInsideTrash(File directory)throws IOException{
+        String base=trash.getCanonicalPath()+File.separator;
+        if(!directory.getCanonicalPath().startsWith(base))throw new IOException("Dossier hors de la corbeille");
+    }
+    /** lstat, not isDirectory(), prevents following symbolic links out of the trash. */
+    private long measureTrash(File rootFile)throws IOException{
+        long size=0;ArrayDeque<File> pending=new ArrayDeque<>();pending.push(rootFile);
+        while(!pending.isEmpty()){
+            File f=pending.pop();android.system.StructStat st=trashStat(f);if(st==null)continue;
+            if(android.system.OsConstants.S_ISDIR(st.st_mode)){
+                assertInsideTrash(f);File[] children=f.listFiles();if(children==null)throw new IOException("Dossier illisible");
+                for(File child:children)pending.push(child);
+            }else if(android.system.OsConstants.S_ISREG(st.st_mode)){
+                if(Long.MAX_VALUE-size<st.st_size)return Long.MAX_VALUE;size+=st.st_size;
+            }
+        }return size;
+    }
+    /** Only delete UUID-backed, currently trashed data. Remove the DB row after physical deletion succeeds. */
+    public void purgeTrash(String id)throws Exception{
+        synchronized(TRASH_LOCK){
+            File rootFile=trashedFile(id);trashedPath(id);
+            ArrayDeque<File> pending=new ArrayDeque<>(),folders=new ArrayDeque<>();pending.push(rootFile);
+            while(!pending.isEmpty()){
+                File f=pending.pop();android.system.StructStat st=trashStat(f);if(st==null)continue;
+                if(android.system.OsConstants.S_ISDIR(st.st_mode)){
+                    assertInsideTrash(f);File[] children=f.listFiles();if(children==null)throw new IOException("Dossier illisible ; reste dans la corbeille");
+                    folders.push(f);for(File child:children)pending.push(child);
+                }else if(!f.delete()&&trashStat(f)!=null)throw new IOException("Suppression impossible ; reste dans la corbeille");
+            }
+            while(!folders.isEmpty()){
+                File f=folders.pop();
+                if(!f.delete()&&trashStat(f)!=null)throw new IOException("Suppression partielle ; les éléments restants restent dans la corbeille");
+            }
+            if(trashStat(rootFile)!=null)throw new IOException("Suppression non confirmée");
+            // If an earlier process stopped after deleting the payload, a retry safely clears its stale row.
+            if(db.delete("trash","id=?",new String[]{id})!=1)throw new IOException("État de corbeille modifié");
+        }
+    }
+    public JSONArray deletedNoteEntries()throws Exception{
+        JSONArray rows=new JSONArray();
+        try(Cursor c=db.query("notes",new String[]{"id","title","updated","revision"},"deleted=1",null,null,null,"updated DESC, id ASC")){
+            while(c.moveToNext())rows.put(new JSONObject().put("id",str(c,"id")).put("title",str(c,"title"))
+                .put("updated",c.getLong(c.getColumnIndexOrThrow("updated"))).put("revision",c.getInt(c.getColumnIndexOrThrow("revision"))));
+        }return rows;
+    }
+    /** A restored or edited note can never be permanently removed by a stale selection. */
+    public void purgeDeletedNote(String id,int expectedRevision)throws IOException{
+        if(db.delete("notes","id=? AND deleted=1 AND revision=?",new String[]{id,String.valueOf(expectedRevision)})!=1)
+            throw new IOException("Note restaurée ou modifiée : recharge la corbeille.");
     }
     static final class ImportSource {
         final Uri uri;

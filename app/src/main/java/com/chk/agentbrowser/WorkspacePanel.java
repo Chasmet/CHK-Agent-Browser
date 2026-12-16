@@ -14,7 +14,7 @@ import java.io.*;
 
 /** Native mobile file and note screens. All storage work is outside the UI thread. */
 public final class WorkspacePanel {
-    private static final int IMPORT=701,EXPORT=702,EXPORT_FOLDER=703;
+    private static final int IMPORT=701,EXPORT=702,EXPORT_FOLDER=703,TRASH_SCREEN=704;
     private final Activity a;
     private final FrameLayout host;
     private LinearLayout list,legacyList,fileHeader,fileFooter;
@@ -891,6 +891,7 @@ public final class WorkspacePanel {
     }
     private void exportPicker(String path){exportPath=path;try{WorkspaceStore s=new WorkspaceStore(a);Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType(s.mime(path)).putExtra(Intent.EXTRA_TITLE,path.substring(path.lastIndexOf('/')+1));a.startActivityForResult(i,EXPORT);}catch(Exception e){toast(e.getMessage());}}
     public boolean result(int request,int result,Intent data){
+        if(request==TRASH_SCREEN){refresh();return true;}
         if(request!=IMPORT&&request!=EXPORT&&request!=EXPORT_FOLDER)return false;
         if(result!=Activity.RESULT_OK||data==null){
             if(request==EXPORT_FOLDER)pendingPhoneExport.clear();
@@ -917,7 +918,9 @@ public final class WorkspacePanel {
     }
     private void editText(String path){a.startActivity(new Intent(a,FileViewerActivity.class).putExtra("path",path));}
 
-    private void trash(){String mode=space;WorkspaceCommands.IO.execute(()->{try{WorkspaceStore s=new WorkspaceStore(a);JSONArray rows=mode.equals("files")?s.trashList():s.notes("",true,0);String[] names=new String[rows.length()];for(int i=0;i<rows.length();i++)names[i]=rows.getJSONObject(i).optString(mode.equals("files")?"path":"title");WorkspaceCommands.UI.post(()->{if(a.isFinishing())return;if(names.length==0){toast("La corbeille est vide");return;}new AgentDialog.Builder(a).setTitle("Toucher pour restaurer").setItems(names,(d,i)->work(()->{JSONObject row=rows.getJSONObject(i);WorkspaceStore store=new WorkspaceStore(a);if(mode.equals("files"))store.restore(row.getString("id"));else store.deleteNote(row.getString("id"),false,row.getInt("revision"));return "Élément restauré";})).setNegativeButton("Fermer",null).show();});}catch(Exception e){WorkspaceCommands.UI.post(()->toast(e.getMessage()));}});}
+    private void trash(){
+        a.startActivityForResult(new Intent(a,WorkspaceTrashActivity.class).putExtra("space",space),TRASH_SCREEN);
+    }
     private void downloads(){
         WorkspaceCommands.IO.execute(()->{
             final java.util.List<String> names=new java.util.ArrayList<>();

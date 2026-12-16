@@ -64,6 +64,7 @@
                 android:resource="@xml/native_social_accessibility" />
         </service>
         <activity android:name=".SocialPublishingActivity" android:exported="false" />
+        <activity android:name=".WorkspaceTrashActivity" android:exported="false" />
         <activity android:name=".CutStudioHomeActivity" android:exported="false" />
         <activity android:name=".CutStudioLibraryActivity" android:exported="false" />
         <activity android:name=".CutYoutubeActivity" android:exported="false" />
