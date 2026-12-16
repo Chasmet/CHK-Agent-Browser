@@ -100,7 +100,7 @@ final class CutYoutubeManager {
         if(payload==null||payload.length()>65536)throw new IOException("Commande YouTube trop grande.");
         JSONObject command=new JSONObject(payload);String op=command.optString("operation");
         if("status".equals(op)){JSONObject result=status(c);mirror(c);return result;}
-        if("verify".equals(op))return verify(c,command.getString("schedule_id"));
+        if("verify".equals(op)||"schedule_existing".equals(op))return verify(c,command.getString("schedule_id"),"schedule_existing".equals(op));
         if(!"schedule".equals(op))throw new IOException("Opération YouTube inconnue.");
         if(busy)throw new IOException("Une opération YouTube est déjà en cours.");
         JSONArray requests=command.getJSONArray("entries");
@@ -154,13 +154,15 @@ final class CutYoutubeManager {
                     if(!j.session.id.equals(channel.getString("channel_id")))throw new IOException("Chaîne Google différente de la chaîne autorisée.");
                     if(j.file.length()!=r.getLong("total_bytes"))throw new IOException("MP4 modifié depuis la sélection.");
                     r.put("state","uploading");receipt(c,r);started=true;
-                    JSONObject remote=CutYoutubeApi.upload(j.file,j.session.token,j.metadata,bytes->{
+                    JSONObject remote=CutYoutubeApi.upload(j.file,j.session.token,CutYoutubeApi.uploadPayload(j.metadata),bytes->{
                         r.put("sent_bytes",bytes);receipt(c,r);
                     });
                     String id=remote.getString("id");
                     if(!id.matches("[A-Za-z0-9_-]{11}"))throw new IOException("Identifiant YouTube non valide.");
                     r.put("video_id",id).put("state","uploaded_unverified");receipt(c,r);
                     JSONObject actual=CutYoutubeApi.video(j.session.token,id);
+                    CutYoutubeApi.scheduleUploaded(j.session.token,actual,j.session.id,r.getLong("at"),r.getBoolean("made_for_kids"),r.getBoolean("synthetic_media"));
+                    actual=CutYoutubeApi.video(j.session.token,id);
                     boolean verified=CutYoutubeApi.verified(actual,j.session.id,r.getLong("at"));
                     r.put("state",verified?"scheduled":"uploaded_unverified")
                         .put("platform_publication_confirmed",false).put("youtube_schedule_confirmed",verified);
@@ -175,7 +177,7 @@ final class CutYoutubeManager {
             }
         }finally{synchronized(CutYoutubeManager.class){busy=false;mirror(c);}}
     }
-    private static synchronized JSONObject verify(Context c,String id)throws Exception{
+    private static synchronized JSONObject verify(Context c,String id,boolean scheduleExisting)throws Exception{
         if(busy)throw new IOException("Attends la fin de l'opération YouTube.");
         JSONObject r=obj(c,"journal").optJSONObject(id);
         if(r==null||!r.has("video_id"))throw new IOException("Aucun identifiant vidéo YouTube à vérifier.");
@@ -185,6 +187,10 @@ final class CutYoutubeManager {
         WORK.execute(()->{
             try{
                 JSONObject video=CutYoutubeApi.video(s.token,r.getString("video_id"));
+                if(scheduleExisting){
+                    CutYoutubeApi.scheduleUploaded(s.token,video,s.id,r.getLong("at"),r.getBoolean("made_for_kids"),r.getBoolean("synthetic_media"));
+                    video=CutYoutubeApi.video(s.token,r.getString("video_id"));
+                }
                 JSONObject snippet=video.optJSONObject("snippet"),status=video.optJSONObject("status");
                 if(snippet==null||status==null||!s.id.equals(snippet.optString("channelId")))throw new IOException("Chaîne différente.");
                 boolean scheduled=CutYoutubeApi.verified(video,s.id,r.getLong("at"));

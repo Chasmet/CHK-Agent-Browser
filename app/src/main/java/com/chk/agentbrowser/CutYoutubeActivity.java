@@ -90,7 +90,10 @@ public final class CutYoutubeActivity extends Activity {
                 JSONObject receipt=receipts.optJSONObject(row.optString("id"));
                 if(receipt!=null&&!"failed_before_upload".equals(receipt.optString("state"))){
                     line(entries,row.optString("title")+" · "+CutYoutubeManager.label(row.optString("account"))+" · YouTube : "+receipt.optString("state"),14);
-                    if(receipt.has("video_id"))button(entries,"VÉRIFIER "+receipt.optString("video_id"),()->verify(row.optString("id")));
+                    if(receipt.has("video_id")){
+                        button(entries,"VÉRIFIER "+receipt.optString("video_id"),()->verify(row.optString("id")));
+                        if("uploaded_unverified".equals(receipt.optString("state")))button(entries,"REPRENDRE LA PROGRAMMATION SANS RENVOYER",()->resumeSchedule(row.optString("id")));
+                    }
                     continue;
                 }
                 if(row.optLong("at")<=System.currentTimeMillis()+120000)continue;
@@ -127,7 +130,7 @@ public final class CutYoutubeActivity extends Activity {
     }
     private void authorize(Account account){
         AuthorizationRequest request=AuthorizationRequest.builder().setAccount(account)
-            .setRequestedScopes(Arrays.asList(new Scope(CutYoutubeApi.UPLOAD_SCOPE),new Scope(CutYoutubeApi.READ_SCOPE))).build();
+            .setRequestedScopes(Arrays.asList(new Scope(CutYoutubeApi.SCOPE))).build();
         Identity.getAuthorizationClient(this).authorize(request)
             .addOnSuccessListener(this,result->{
                 if(result.hasResolution()){
@@ -174,6 +177,14 @@ public final class CutYoutubeActivity extends Activity {
     private void verify(String id){
         try{CutYoutubeManager.command(this,new JSONObject().put("operation","verify").put("schedule_id",id).toString());refreshStatus();}
         catch(Exception e){showError(e.getMessage());}
+    }
+    private void resumeSchedule(String id){
+        new AlertDialog.Builder(this).setTitle("Reprendre la programmation")
+            .setMessage("Configurer la date de la vidéo privée déjà envoyée, sans créer de doublon ?")
+            .setNegativeButton("Annuler",null).setPositiveButton("Programmer",(d,w)->{
+                try{CutYoutubeManager.command(this,new JSONObject().put("operation","schedule_existing").put("schedule_id",id).toString());refreshStatus();}
+                catch(Exception e){showError(e.getMessage());}
+            }).show();
     }
     private void submit(){
         if(kids.getSelectedItemPosition()==0||synthetic.getSelectedItemPosition()==0){showError("Renseigne les deux déclarations YouTube.");return;}

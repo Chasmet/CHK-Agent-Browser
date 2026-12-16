@@ -10,8 +10,7 @@ import java.util.*;
 
 /** YouTube Data API v3. OAuth access tokens never leave the device or enter logs. */
 final class CutYoutubeApi {
-    static final String UPLOAD_SCOPE="https://www.googleapis.com/auth/youtube.upload";
-    static final String READ_SCOPE="https://www.googleapis.com/auth/youtube.readonly";
+    static final String SCOPE="https://www.googleapis.com/auth/youtube.force-ssl";
     static final String API="https://youtube.googleapis.com/youtube/v3/";
     private static final String UPLOAD="https://youtube.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status";
     private static final int CHUNK=8*1024*1024;
@@ -46,6 +45,36 @@ final class CutYoutubeApi {
         return new JSONObject().put("snippet",new JSONObject().put("title",title).put("description",desc).put("categoryId","chknoirshadow".equals(schedule.optString("account"))?"10":"22"))
             .put("status",new JSONObject().put("privacyStatus","private").put("publishAt",iso(at))
                 .put("selfDeclaredMadeForKids",kids).put("containsSyntheticMedia",synthetic));
+    }
+    // Upload as private first: a long transfer can never make a past publishAt go public immediately.
+    static JSONObject uploadPayload(JSONObject desired)throws Exception{
+        JSONObject copy=new JSONObject(desired.toString());
+        copy.getJSONObject("status").remove("publishAt");return copy;
+    }
+    static void scheduleUploaded(String token,JSONObject video,String channelId,long at,boolean kids,boolean synthetic)throws Exception{
+        JSONObject snippet=video.optJSONObject("snippet"),old=video.optJSONObject("status");
+        if(snippet==null||old==null||!channelId.equals(snippet.optString("channelId"))||!"private".equals(old.optString("privacyStatus")))
+            throw new IOException("La vidéo privée n'appartient pas à la chaîne attendue.");
+        String previous=old.optString("publishAt","");
+        if(!previous.isEmpty()){
+            if(verified(video,channelId,at))return;
+            throw new IOException("YouTube indique déjà une date différente : aucune modification automatique.");
+        }
+        if(at<=System.currentTimeMillis()+300000)throw new IOException("Date trop proche : la vidéo reste privée. Choisis une nouvelle date dans YouTube Studio.");
+        String upload=old.optString("uploadStatus");
+        if(!"processed".equals(upload)&&!"uploaded".equals(upload))throw new IOException("YouTube n'a pas confirmé le téléversement.");
+        JSONObject status=new JSONObject().put("privacyStatus","private").put("publishAt",iso(at))
+            .put("selfDeclaredMadeForKids",kids).put("containsSyntheticMedia",synthetic);
+        for(String k:new String[]{"embeddable","publicStatsViewable","license"})if(old.has(k))status.put(k,old.get(k));
+        JSONObject update=new JSONObject().put("id",video.getString("id")).put("status",status);
+        HttpURLConnection c=open(API+"videos?part=status","PUT",token);
+        byte[] body=update.toString().getBytes(StandardCharsets.UTF_8);
+        try{
+            c.setDoOutput(true);c.setRequestProperty("Content-Type","application/json; charset=UTF-8");
+            c.setFixedLengthStreamingMode(body.length);
+            try(OutputStream out=c.getOutputStream()){out.write(body);}
+            json(c,c.getResponseCode());
+        }finally{c.disconnect();}
     }
     static JSONObject channel(String token)throws Exception{
         JSONObject response=get(API+"channels?part=id,snippet&mine=true&maxResults=50",token);

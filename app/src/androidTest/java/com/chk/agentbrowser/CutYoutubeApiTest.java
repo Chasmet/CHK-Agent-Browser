@@ -17,6 +17,8 @@ public final class CutYoutubeApiTest {
         JSONObject request=CutYoutubeApi.payload(row,false,true,now),status=request.getJSONObject("status");
         assertEquals("private",status.getString("privacyStatus"));
         assertEquals(at,CutYoutubeApi.instant(status.getString("publishAt")));
+        assertFalse(CutYoutubeApi.uploadPayload(request).getJSONObject("status").has("publishAt"));
+        assertEquals("private",CutYoutubeApi.uploadPayload(request).getJSONObject("status").getString("privacyStatus"));
         assertFalse(status.getBoolean("selfDeclaredMadeForKids"));
         assertTrue(status.getBoolean("containsSyntheticMedia"));
         assertEquals("10",request.getJSONObject("snippet").getString("categoryId"));
