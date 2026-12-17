@@ -271,6 +271,7 @@ public final class CutStudioLibraryActivity extends Activity {
             String youtube=CutYoutubeManager.summary(this,videoPath);
             if(!youtube.isEmpty())add(p,label(youtube,12,TEAL,false),5);
             action(p,"YOUTUBE API",()->startActivity(new Intent(this,CutYoutubeActivity.class).putExtra("video_path",videoPath)));
+            action(p,"TIKTOK API",()->startActivity(new Intent(this,CutTikTokActivity.class).putExtra("video_path",videoPath)));
             action(p,"⋮ VIDÉO",()->videoActions(video));
             if(!grid){
                 TextView label=label("SUIVI DES PARTAGES",11,MUTED,true);add(p,label,3);

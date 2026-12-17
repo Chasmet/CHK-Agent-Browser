@@ -24,6 +24,7 @@ public final class CutStudioSettingsActivity extends Activity {
         action(host,"VÉRIFIER LES MISES À JOUR CHK",()->startActivity(new Intent(this,SettingsActivity.class)));
         box(host,"Réseaux sociaux","Les rappels Android restent locaux. YouTube API peut téléverser et programmer directement sur la chaîne Google autorisée.");
         action(host,"YOUTUBE API · CHKNOIRSHADOW / QG",()->startActivity(new Intent(this,CutYoutubeActivity.class)));
+        action(host,"TIKTOK API · BROUILLONS DE TEST",()->startActivity(new Intent(this,CutTikTokActivity.class)));
         box(host,"Confidentialité","Aucune vidéo n'est envoyée à un service externe lors du découpage local.");
     }
     private TextView text(String s,int sz,int color){TextView t=new TextView(this);t.setText(s);t.setTextColor(color);t.setTextSize(sz);return t;}

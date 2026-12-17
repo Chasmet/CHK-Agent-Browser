@@ -30,6 +30,8 @@ jobs:
           SDKMANAGER=$(find "$ANDROID_HOME/cmdline-tools" -type f -name sdkmanager | head -n 1)
           test -n "$SDKMANAGER"
           "$SDKMANAGER" 'platforms;android-36' 'build-tools;35.0.0' 'ndk;27.2.12479018'
+      - name: Tester le relais OAuth Sandbox TikTok sans réseau
+        run: python3 -m unittest discover -s server/tests -v
       - name: Installer Gradle 8.11.1
         uses: gradle/actions/setup-gradle@v4
         with:

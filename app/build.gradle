@@ -2,8 +2,11 @@ plugins { id 'com.android.application' }
 android {
     namespace 'com.chk.agentbrowser'
     compileSdk 36
+    buildFeatures { buildConfig true }
     defaultConfig {
         applicationId 'com.chk.agentbrowser'
+        // Public HTTPS broker origin only; never put the TikTok client secret in the APK.
+        buildConfigField 'String', 'CUT_TIKTOK_BROKER_URL', groovy.json.JsonOutput.toJson(System.getenv('CUT_TIKTOK_BROKER_URL') ?: '')
         minSdk 23
         targetSdk 34
         testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
