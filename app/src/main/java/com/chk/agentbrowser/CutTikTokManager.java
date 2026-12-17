@@ -18,7 +18,7 @@ final class CutTikTokManager {
     static final class Account{
         final String openId,name,token;final long expires;
         Account(String id,String name,String token,long expires){openId=id;this.name=name;this.token=token;this.expires=expires;}
-        boolean valid(){return System.currentTimeMillis()<expires;}
+        boolean valid(){return android.os.SystemClock.elapsedRealtime()<expires;}
     }
     private CutTikTokManager(){}
     static Account authorize(JSONObject response)throws Exception{
@@ -32,12 +32,15 @@ final class CutTikTokManager {
         if(seconds<60)throw new IOException("Autorisation trop proche de l'expiration.");
         JSONObject profile=CutTikTokApi.profile(token);
         if(!id.equals(profile.getString("open_id")))throw new IOException("Compte TikTok différent de l'autorisation.");
-        return new Account(id,profile.getString("display_name"),token,System.currentTimeMillis()+seconds*1000);
+        return new Account(id,profile.getString("display_name"),token,android.os.SystemClock.elapsedRealtime()+seconds*1000);
     }
     static synchronized void remember(Account a){accounts.put(a.openId,a);}
     static synchronized void disconnect(String id){accounts.remove(id);}
     static synchronized List<Account> accounts(){
-        ArrayList<Account> result=new ArrayList<>();for(Account a:accounts.values())if(a.valid())result.add(a);return result;
+        ArrayList<Account> result=new ArrayList<>();
+        java.util.Iterator<Account> it=accounts.values().iterator();
+        while(it.hasNext()){Account a=it.next();if(a.valid())result.add(a);else it.remove();}
+        return result;
     }
     static synchronized JSONObject receipts(Context c){
         try{return new JSONObject(c.getSharedPreferences(PREFS,0).getString("receipts","{}"));}

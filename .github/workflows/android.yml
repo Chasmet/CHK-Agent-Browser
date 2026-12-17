@@ -5,6 +5,9 @@ on:
   push:
     branches: [main, feat/offline-studio-director, agent/persistent-autopilot-preview, agent/connection-resilience, agent/browser-stability-20261009, agent/mobile-workspace-20261009, agent/mobile-studio-20261009, agent/general-audit-20261010, feature/cut-studio-20261010, 'feature/cut-*', 'feature/files-*', 'feature/share-*', 'feature/browser-*', 'feature/session-*', 'feature/publication-*', 'feature/agent-desktop-*', 'feature/local3-*', 'feature/local-ai-*']
   workflow_dispatch:
+env:
+  # Public sandbox broker origin only; credentials remain on the existing server.
+  CUT_TIKTOK_BROKER_URL: ${{ vars.CUT_TIKTOK_BROKER_URL }}
 permissions:
   contents: write
   id-token: write

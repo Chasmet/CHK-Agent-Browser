@@ -15,7 +15,7 @@ final class CutTikTokBroker {
         try{
             URL u=new URL(BuildConfig.CUT_TIKTOK_BROKER_URL);
             return CutTikTokApi.secure(u)&&u.getQuery()==null&&!u.getHost().isEmpty()
-                &&u.getPath().endsWith("/tiktok-sandbox");
+                &&"/tiktok-sandbox".equals(u.getPath());
         }catch(Exception e){return false;}
     }
     static String verifier(){
