@@ -86,7 +86,10 @@ public final class CutTikTokActivity extends Activity {
             while(it.hasNext()){
                 String key=it.next();JSONObject receipt=receipts.getJSONObject(key);
                 label(receipt.optString("path")+" · "+receipt.optString("display_name")+"\n"+receipt.optString("state")+
-                    (receipt.has("publish_id")?" · ID "+receipt.optString("publish_id"):""),13);
+                    (receipt.has("publish_id")?" · ID "+receipt.optString("publish_id"):" · Aucun identifiant TikTok enregistré")+
+                    (receipt.has("diagnostic_code")?"\nDiagnostic : "+receipt.optString("diagnostic_stage")+" / "+
+                        CutTikTokApi.safeCode(receipt.optString("diagnostic_code"))+
+                        (receipt.has("diagnostic_http")?" (HTTP "+receipt.optInt("diagnostic_http")+")":""):""),13);
                 if(receipt.has("publish_id"))button("VÉRIFIER CE REÇU",()->verify(key),configured&&selected!=null&&selected.openId.equals(receipt.optString("open_id")));
             }
         }catch(Exception e){label("Fiches ou reçus TikTok illisibles. Aucun transfert autorisé.",14);}
@@ -104,7 +107,11 @@ public final class CutTikTokActivity extends Activity {
         if(busy)return;busy=true;render();
         new Thread(()->{
             try{job.run();runOnUiThread(()->{busy=false;render();});}
-            catch(Exception e){runOnUiThread(()->{busy=false;render();error(fallback);});}
+            catch(Exception e){
+                String detail=e instanceof CutTikTokManager.TransferFailure?e.getMessage()+"\n\nReçu conservé. Ne renvoie pas la vidéo à l’aveugle.":
+                    e instanceof CutTikTokApi.Failure?e.getMessage()+"\n\n"+fallback:fallback;
+                runOnUiThread(()->{busy=false;render();error(detail);});
+            }
         },"cut-tiktok-sandbox").start();
     }
     private void connect(){
