@@ -21,6 +21,16 @@ final class CutTikTokManager {
         boolean valid(){return android.os.SystemClock.elapsedRealtime()<expires;}
     }
     private CutTikTokManager(){}
+    static final class TransferFailure extends IOException {
+        final String stage,code;final int http;
+        TransferFailure(String stage,Exception cause){
+            super("TikTok — "+stage+" : "+CutTikTokApi.diagnosticCode(cause)+
+                (cause instanceof CutTikTokApi.Failure&&((CutTikTokApi.Failure)cause).http>0?
+                    " (HTTP "+((CutTikTokApi.Failure)cause).http+")":""));
+            this.stage=stage;this.code=CutTikTokApi.diagnosticCode(cause);
+            this.http=cause instanceof CutTikTokApi.Failure?((CutTikTokApi.Failure)cause).http:0;
+        }
+    }
     static Account authorize(JSONObject response)throws Exception{
         if(!"authorized".equals(response.optString("state"))||!"sandbox".equals(response.optString("mode")))
             throw new IOException("Autorisation sandbox non confirmée.");
@@ -86,17 +96,27 @@ final class CutTikTokManager {
             if(receipts(c).has(key))throw new IOException("Ce fichier a déjà une tentative pour ce compte. Vérifie le reçu, aucun renvoi automatique.");
             save(c,key,r);
         }
+        String stage="initialisation";
         try{
             JSONObject result=CutTikTokApi.initialize(account.token,bytes);
             r.put("publish_id",result.getString("publish_id")).put("state","uploading").put("sent_bytes",0);
             save(c,key,r);
+            stage="transfert";
             CutTikTokApi.upload(file,result.getString("upload_url"),bytes,n->{r.put("sent_bytes",n);save(c,key,r);});
             r.put("state","uploaded_unverified");save(c,key,r);
+            stage="verification";
             return verify(c,account,key);
         }catch(Exception e){
-            r.put("state","unknown");save(c,key,r);
-            // Do not leak URLs, tokens or raw exceptions; never reinitialize uncertain uploads.
-            throw new IOException("Transfert non confirmé. Reçu conservé ; vérifier avant toute nouvelle tentative.");
+            TransferFailure failure=new TransferFailure(stage,e);
+            r.put("state","unknown").put("diagnostic_stage",failure.stage).put("diagnostic_code",failure.code);
+            if(failure.http>0)r.put("diagnostic_http",failure.http);
+            if(e instanceof CutTikTokApi.Failure){
+                String logId=((CutTikTokApi.Failure)e).logId;
+                if(!logId.isEmpty())r.put("diagnostic_log_id",logId);
+            }
+            save(c,key,r);
+            // No raw exception or automatic reinitialization of uncertain uploads.
+            throw failure;
         }
     }
     static JSONObject verify(Context c,Account account,String key)throws Exception{
