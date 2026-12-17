@@ -1,3 +1,7 @@
+# Cut · API TikTok Sandbox
+
+- Écran TikTok API dans les réglages Cut et les fiches vidéo ; client Upload officiel pour brouillons de test, comptes distincts et reçus anti-doublons. L’activation exige le sandbox enregistré et le relais OAuth existant sécurisé. Sans configuration, connexion et envoi désactivés. Aucun Direct Post, aucune programmation TikTok distante. YouTube et les dates existantes restent inchangés.
+
 # CHK Agent Browser · Transferts et navigation
 
 - Le menu ⋮ ouvre les téléchargements et les envois. Un appui long sur ⋮ y mène directement. La barre de suivi affiche la progression et le panneau détaille la taille, la vitesse et la durée estimée quand elles sont mesurables.
