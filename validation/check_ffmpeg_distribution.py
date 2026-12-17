@@ -2,10 +2,18 @@
 """Fail closed before public release if FFmpeg provenance or notices are missing."""
 import hashlib
 import json
+import os
 import pathlib
 import sys
 import urllib.request
 import zipfile
+
+def get_json(url):
+    headers = {"Accept":"application/vnd.github+json","User-Agent":"CHK-release-validation"}
+    if os.getenv("GH_TOKEN"):
+        headers["Authorization"] = "Bearer " + os.environ["GH_TOKEN"]
+    with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=60) as response:
+        return json.load(response)
 
 root = pathlib.Path.home() / ".gradle/caches/modules-2/files-2.1/dev.ffmpegkit-maintained/ffmpeg-kit-full/8.1.9"
 aars = list(root.rglob("ffmpeg-kit-full-8.1.9.aar"))
@@ -14,9 +22,7 @@ if len(aars) != 1:
 aar = aars[0]
 digest = hashlib.sha256(aar.read_bytes()).hexdigest()
 url = "https://api.github.com/repos/ffmpegkit-maintained/ffmpeg/releases/tags/v8.1.9-lts-android"
-req = urllib.request.Request(url, headers={"Accept":"application/vnd.github+json","User-Agent":"CHK-release-validation"})
-with urllib.request.urlopen(req, timeout=60) as response:
-    release = json.load(response)
+release = get_json(url)
 matches = [a for a in release["assets"] if a.get("digest") == "sha256:" + digest and a["name"].endswith(".aar") and "full" in a["name"] and "gpl" not in a["name"].lower()]
 if not matches:
     raise SystemExit("Published Maven AAR is not proven identical to upstream non-GPL full release asset; no public release")
@@ -37,7 +43,6 @@ with zipfile.ZipFile(aar) as z:
 # Include the non-GPL full recipe's dependencies conservatively, including
 # transitive build libraries. Do not substitute a current upstream license.
 import re
-import os
 import urllib.parse
 from concurrent.futures import ThreadPoolExecutor
 
@@ -54,12 +59,6 @@ libsamplerate libsndfile libtheora libuuid libvorbis libvpx libwebp libxml2
 nettle opencore-amr openh264 openssl opus sdl shine snappy soxr speex tiff
 twolame vo-amrwbenc zimg""".split()
 legal = re.compile(r"^(copying|copyright|licen[cs]e|notice|authors|patents|ftl)([._-].*)?$", re.I)
-def get_json(url):
-    headers = {"Accept":"application/vnd.github+json","User-Agent":"CHK-release-validation"}
-    if os.getenv("GH_TOKEN"):
-        headers["Authorization"] = "Bearer " + os.environ["GH_TOKEN"]
-    with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=60) as response:
-        return json.load(response)
 def collect(name):
     repository, revision = pins[name]
     ref = urllib.parse.quote(revision, safe="")
