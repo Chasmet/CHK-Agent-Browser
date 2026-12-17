@@ -1,5 +1,8 @@
 # CHK Agent Browser
 
+**CHK Auto TikTok — Sandbox :** [Conditions d’utilisation](docs/tiktok-sandbox/terms-of-service.md) · [Politique de confidentialité](docs/tiktok-sandbox/privacy-policy.md). Module de test optionnel, non approuvé en production.
+
+
 Navigateur Android Java avec liaison MCP via le relais Render existant. Onglets, favoris, historique, téléchargements et mises à jour signées via GitHub Releases.
 
 ## Travail autonome
