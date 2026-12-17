@@ -41,10 +41,32 @@ final class CutTikTokApi {
     static String safeCode(String s){
         return s!=null&&s.matches("[A-Za-z0-9_]{1,100}")?s:"unknown";
     }
+    /** Only structured provider codes and numeric HTTP status; never raw messages, tokens or URLs. */
+    static final class Failure extends IOException {
+        final String code,logId; final int http;
+        Failure(String code,int http,String logId){
+            super("TikTok : "+safeCode(code)+(http>0?" (HTTP "+http+")":""));
+            this.code=safeCode(code);this.http=http>=100&&http<=599?http:0;
+            this.logId=logId!=null&&logId.matches("[0-9A-Fa-f]{16,64}")?logId:"";
+        }
+    }
+    static Failure responseFailure(JSONObject body,int http){
+        JSONObject error=body==null?null:body.optJSONObject("error");
+        return new Failure(error==null?(http>=400?"http_error":"missing_error"):error.optString("code"),http,
+            error==null?"":error.optString("log_id",error.optString("logid")));
+    }
+    static String diagnosticCode(Exception e){
+        if(e instanceof Failure)return ((Failure)e).code;
+        if(e instanceof java.net.SocketTimeoutException)return "network_timeout";
+        if(e instanceof java.net.UnknownHostException)return "network_dns";
+        if(e instanceof javax.net.ssl.SSLException)return "network_tls";
+        if(e instanceof org.json.JSONException)return "invalid_response";
+        if(e instanceof IOException)return "io_error";
+        return "unexpected_error";
+    }
     static JSONObject data(JSONObject body)throws Exception {
         JSONObject error=body.optJSONObject("error");
-        if(error==null||!"ok".equals(error.optString("code")))
-            throw new IOException("TikTok : "+safeCode(error==null?"missing_error":error.optString("code")));
+        if(error==null||!"ok".equals(error.optString("code")))throw responseFailure(body,200);
         return body.getJSONObject("data");
     }
     static JSONObject profile(String token)throws Exception{
@@ -54,8 +76,10 @@ final class CutTikTokApi {
     }
     static JSONObject initialize(String token,long bytes)throws Exception{
         JSONObject p=data(request(new URL(INIT),"POST",token,payload(bytes)));
-        if(p.optString("publish_id").isEmpty()||!safeUpload(new URL(p.getString("upload_url"))))
-            throw new IOException("Réponse de transfert TikTok invalide.");
+        // Preserve the returned publish_id before validating a possibly unexpected upload URL.
+        // upload() independently rejects untrusted destinations before sending any bytes.
+        if(p.optString("publish_id").isEmpty()||p.optString("publish_id").length()>64)
+            throw new Failure("missing_publish_id",200,"");
         return p;
     }
     static String state(String status){
@@ -78,7 +102,9 @@ final class CutTikTokApi {
         return out;
     }
     static void upload(File file,String uploadUrl,long size,Progress progress)throws Exception{
-        URL target=new URL(uploadUrl);if(!safeUpload(target))throw new IOException("Hôte de transfert TikTok refusé.");
+        URL target;
+        try{target=new URL(uploadUrl);}catch(MalformedURLException e){throw new Failure("invalid_upload_url",0,"");}
+        if(!safeUpload(target))throw new Failure("upload_host_rejected",0,"");
         if(file.length()!=size)throw new IOException("MP4 modifié avant transfert.");
         long offset=0;int count=chunkCount(size);
         try(InputStream in=new BufferedInputStream(new FileInputStream(file))){
@@ -96,7 +122,7 @@ final class CutTikTokApi {
                             out.write(buffer,0,read);left-=read;}
                     }
                     int response=c.getResponseCode();
-                    if(response!=(i==count-1?201:206))throw new IOException("Bloc TikTok non confirmé (HTTP "+response+").");
+                    if(response!=(i==count-1?201:206))throw new Failure("upload_chunk_not_confirmed",response,"");
                     offset+=length;progress.received(offset);
                 }finally{c.disconnect();}
             }
@@ -123,15 +149,14 @@ final class CutTikTokApi {
                 c.setFixedLengthStreamingMode(bytes.length);
                 try(OutputStream out=c.getOutputStream()){out.write(bytes);}}
             int code=c.getResponseCode();InputStream raw=code>=200&&code<300?c.getInputStream():c.getErrorStream();
-            if(raw==null)throw new IOException("Service indisponible (HTTP "+code+").");
+            if(raw==null)throw new Failure("empty_response",code,"");
             try(InputStream in=raw;ByteArrayOutputStream bytes=new ByteArrayOutputStream()){
                 byte[] buffer=new byte[4096];int read;
                 while((read=in.read(buffer))!=-1){if(bytes.size()+read>256*1024)throw new IOException("Réponse trop longue.");bytes.write(buffer,0,read);}
-                JSONObject reply=new JSONObject(bytes.toString("UTF-8"));
-                if(code<200||code>=300){
-                    JSONObject error=reply.optJSONObject("error");
-                    throw new IOException("Service refusé (HTTP "+code+", "+safeCode(error==null?reply.optString("error"):error.optString("code"))+").");
-                }
+                JSONObject reply;
+                try{reply=new JSONObject(bytes.toString("UTF-8"));}
+                catch(org.json.JSONException e){throw new Failure("invalid_response",code,"");}
+                if(code<200||code>=300)throw responseFailure(reply,code);
                 return reply;
             }
         }finally{c.disconnect();}
