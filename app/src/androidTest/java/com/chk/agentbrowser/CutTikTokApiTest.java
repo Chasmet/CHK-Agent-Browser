@@ -27,12 +27,28 @@ public class CutTikTokApiTest {
     }
     @Test public void onlyTikTokHttpsUploadHostAllowed() throws Exception {
         assertTrue(CutTikTokApi.safeUpload(new URL("https://open-upload.tiktokapis.com/video/?upload_id=fake")));
+        assertTrue(CutTikTokApi.safeUpload(new URL("https://open-upload-i18n.tiktokapis.com/upload?upload_id=fake&upload_token=fake")));
+        assertTrue(CutTikTokApi.safeUpload(new URL("https://OPEN-UPLOAD-I18N.TIKTOKAPIS.COM:443/upload?upload_id=fake")));
         for(String url:new String[]{"http://open-upload.tiktokapis.com/video/?id=x",
             "https://open-upload.tiktokapis.com.evil.example/video/?id=x",
+            "https://open-upload-i18n.tiktokapis.com.evil.example/upload?id=x",
             "https://other.example/video/?id=x","https://name@open-upload.tiktokapis.com/video/?id=x",
-            "https://open-upload.tiktokapis.com:444/video/?id=x","https://open-upload.tiktokapis.com/video/"}){
-            assertFalse(CutTikTokApi.safeUpload(new URL(url)));
+            "https://open-upload-i18n.tiktokapis.com@evil.example/upload?id=x",
+            "https://other.tiktokapis.com/upload?id=x","https://open.tiktokapis.com/upload?id=x",
+            "https://tiktokapis.com/upload?id=x","https://open-upload-i18n.tiktokapis.com:444/upload?id=x",
+            "https://open-upload.tiktokapis.com:444/video/?id=x","https://open-upload.tiktokapis.com/video/",
+            "https://open-upload-i18n.tiktokapis.com/upload?","https://open-upload-i18n.tiktokapis.com/upload?id=x#fragment",
+            "https://open-upload-i18n.tiktokapis.com/upload?id=bad space"}){
+            assertFalse(url,CutTikTokApi.safeUpload(new URL(url)));
         }
+        assertEquals("upload_tiktok_host_unrecognized",CutTikTokApi.uploadRejection(new URL("https://other.tiktokapis.com/upload?id=fake")));
+        assertEquals("upload_host_rejected",CutTikTokApi.uploadRejection(new URL("https://evil.example/upload?id=fake")));
+        assertEquals("upload_query_missing",CutTikTokApi.uploadRejection(new URL("https://open-upload.tiktokapis.com/video/")));
+        assertEquals("upload_scheme_rejected",CutTikTokApi.uploadRejection(new URL("http://open-upload-i18n.tiktokapis.com/upload?id=fake")));
+        assertEquals("upload_credentials_rejected",CutTikTokApi.uploadRejection(new URL("https://name@open-upload-i18n.tiktokapis.com/upload?id=fake")));
+        assertEquals("upload_port_rejected",CutTikTokApi.uploadRejection(new URL("https://open-upload-i18n.tiktokapis.com:444/upload?id=fake")));
+        assertEquals("upload_fragment_rejected",CutTikTokApi.uploadRejection(new URL("https://open-upload-i18n.tiktokapis.com/upload?id=fake#secret")));
+        assertEquals("invalid_upload_url",CutTikTokApi.uploadRejection(new URL("https://open-upload-i18n.tiktokapis.com/upload?id=bad space")));
     }
     @Test public void realStatesAreNotScheduled() throws Exception {
         assertEquals("draft_delivered",CutTikTokApi.state("SEND_TO_USER_INBOX"));

@@ -31,9 +31,21 @@ final class CutTikTokApi {
         return new JSONObject().put("source_info",new JSONObject().put("source","FILE_UPLOAD")
             .put("video_size",size).put("chunk_size",chunkSize(size)).put("total_chunk_count",chunkCount(size)));
     }
-    static boolean safeUpload(URL u){
-        return secure(u)&&"open-upload.tiktokapis.com".equalsIgnoreCase(u.getHost())&&u.getQuery()!=null;
+    /** Exact upload hosts on TikTok's API domain; no wildcard, redirect or bearer forwarding. */
+    static String uploadRejection(URL u){
+        if(!"https".equals(u.getProtocol()))return "upload_scheme_rejected";
+        if(u.getUserInfo()!=null)return "upload_credentials_rejected";
+        if(u.getRef()!=null)return "upload_fragment_rejected";
+        if(u.getPort()!=-1&&u.getPort()!=443)return "upload_port_rejected";
+        String host=u.getHost().toLowerCase(Locale.ROOT);
+        // Official API example and the international deployment seen in TikTok API integrations.
+        if(!"open-upload.tiktokapis.com".equals(host)&&!"open-upload-i18n.tiktokapis.com".equals(host))
+            return host.endsWith(".tiktokapis.com")?"upload_tiktok_host_unrecognized":"upload_host_rejected";
+        if(u.getQuery()==null||u.getQuery().isEmpty())return "upload_query_missing";
+        try{u.toURI();}catch(URISyntaxException e){return "invalid_upload_url";}
+        return "";
     }
+    static boolean safeUpload(URL u){return uploadRejection(u).isEmpty();}
     static boolean secure(URL u){
         return "https".equals(u.getProtocol())&&u.getUserInfo()==null&&u.getRef()==null
             &&(u.getPort()==-1||u.getPort()==443);
@@ -104,7 +116,8 @@ final class CutTikTokApi {
     static void upload(File file,String uploadUrl,long size,Progress progress)throws Exception{
         URL target;
         try{target=new URL(uploadUrl);}catch(MalformedURLException e){throw new Failure("invalid_upload_url",0,"");}
-        if(!safeUpload(target))throw new Failure("upload_host_rejected",0,"");
+        String rejection=uploadRejection(target);
+        if(!rejection.isEmpty())throw new Failure(rejection,0,"");
         if(file.length()!=size)throw new IOException("MP4 modifié avant transfert.");
         long offset=0;int count=chunkCount(size);
         try(InputStream in=new BufferedInputStream(new FileInputStream(file))){
