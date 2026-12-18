@@ -1,5 +1,7 @@
 # Cut · API TikTok Sandbox
 
+- Compatibilité avec les deux hôtes de transfert HTTPS TikTok (standard et international). La validation refuse toujours les domaines étrangers, les redirections, les ports non standard et les URL malformées ; les diagnostics distinguent les causes sans révéler l’URL signée. Les reçus existants sont conservés sans renvoi automatique.
+
 - Écran TikTok API dans les réglages Cut et les fiches vidéo ; client Upload officiel pour brouillons de test, comptes distincts et reçus anti-doublons. L’activation exige le sandbox enregistré et le relais OAuth existant sécurisé. Sans configuration, connexion et envoi désactivés. Aucun Direct Post, aucune programmation TikTok distante. YouTube et les dates existantes restent inchangés.
 
 # CHK Agent Browser · Transferts et navigation
