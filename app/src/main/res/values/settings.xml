@@ -60,7 +60,7 @@
         <item name="android:paddingTop">14dp</item>
         <item name="android:paddingBottom">10dp</item>
     </style>
-    <style name="PrefsToggle" parent="@android:style/Widget.Material.CompoundButton.Switch">
+    <style name="PrefsToggle">
         <item name="android:layout_width">match_parent</item>
         <item name="android:layout_height">wrap_content</item>
         <item name="android:minHeight">48dp</item>
