@@ -28,7 +28,7 @@ public final class Local2Client {
     private volatile boolean forceHandshake=true;
     private volatile long successes,failures,lastLatency=-1,lastReconnect;
     private volatile String lastRequest="aucun",lastFailure="",lastCommand="aucune dans cette session";
-    private int consecutiveFailures;
+    private volatile int consecutiveFailures;
     private final java.util.concurrent.atomic.AtomicBoolean commandInFlight = new java.util.concurrent.atomic.AtomicBoolean(false);
     private volatile String status = "Non connecté";
     // Hold a completed Android result until Windows has acknowledged it.
@@ -50,6 +50,18 @@ public final class Local2Client {
     public boolean isExecuting() { return commandInFlight.get() || unsentCompletion != null; }
     int sessionGeneration() { return generation; }
     public String url() { return preferences.getString("url", ""); }
+    boolean connected() {
+        return enabled() && running && lastPoll > 0 && consecutiveFailures == 0
+            && android.os.SystemClock.elapsedRealtime() - lastPoll <= 45000L;
+    }
+    String connectionSummary() {
+        if (!enabled()) return url().isEmpty() ? "PC · lien à configurer" : "Liaison PC à l’arrêt";
+        if (url().isEmpty()) return "Lien du PC à configurer";
+        if (connected()) return isExecuting() ? "PC connecté · commande en cours" : "Connecté au PC";
+        if (commandInFlight.get()) return "Commande en cours";
+        if (!running) return "Service arrêté";
+        return lastPoll == 0 && consecutiveFailures == 0 ? "Connexion au PC…" : "PC sans réponse · reconnexion en cours";
+    }
     public String status() {
         if (commandInFlight.get() && status.startsWith("Connecté"))
             return "Commande en cours · résultat PC en attente";
@@ -131,6 +143,7 @@ public final class Local2Client {
     }
     public void stop() {
         running = false;
+        lastPoll = 0;
         generation++;
         verifiedAddress="";bridgeAddress="";forceHandshake=true;
         serverVersion="non vérifié";serverId="non disponible";

@@ -46,6 +46,9 @@ public final class AgentClient {
     private volatile JSONObject pending;
     private long receivedAt;
     private boolean presenting;
+    // The activity can be recreated while the relay is registering.
+    private boolean registering;
+    private int registrationEpoch;
     private int networkErrors;
     private int generation;
     private volatile long lastContact;
@@ -151,6 +154,8 @@ public final class AgentClient {
     }
     /** No registration, polling, heartbeat, or file transfer to Render in direct mode. */
     public void enableDirect() {
+        registrationEpoch++;
+        registering = false;
         DirectMcpServer.secret(app);
         running = false;
         generation++;
@@ -189,6 +194,21 @@ public final class AgentClient {
             return "Reconnexion à ChatGPT en cours…";
         if(lastContact==0)return "Connexion à ChatGPT en cours…";
         return "● ChatGPT connecté · "+(isAutonomous()?"autonome":"manuel");
+    }
+    boolean registering(){return registering;}
+    boolean relayConnected(){
+        return isEnabled() && !isDirectMode() && running && lastError.isEmpty()
+            && lastContact > 0 && SystemClock.elapsedRealtime() - lastContact <= 45000L;
+    }
+    String renderSummary(){
+        if(isDirectMode())return "Render désactivé · mode direct";
+        if(registering)return "Activation en cours…";
+        if(!isEnabled())return "Relais à l’arrêt";
+        if(!running)return "Service arrêté";
+        if(relayConnected())return "Connecté · dernier contact il y a "
+            + ((SystemClock.elapsedRealtime() - lastContact) / 1000) + " s";
+        if(lastContact==0 && lastError.isEmpty())return "Connexion en cours…";
+        return "Sans réponse · reconnexion en cours";
     }
     public String connectionStatus(){
         if(!isEnabled())return "MCP désactivé";
@@ -258,6 +278,9 @@ public final class AgentClient {
                 "Mode MCP direct actif : ne pas appeler Render."));
             return;
         }
+        if (registering) return;
+        registering = true;
+        final int requestEpoch = ++registrationEpoch;
         io.execute(() -> {
             try {
                 JSONObject request = new JSONObject(); request.put("device_token", token());
@@ -265,19 +288,31 @@ public final class AgentClient {
                 if(!response.optBoolean("ok")) throw new Exception(response.optString("error","Association refusée"));
                 String url = response.optString("mcp_url", "");
                 if(!url.startsWith(BASE + "/agentbrowser/mcp/")) throw new Exception("URL MCP inattendue");
-                settings.edit().putString("mcp_url", url).putBoolean("enabled", true).apply();
-                AgentLog.add(app,"mcp","association au relais réussie");
-                ui.post(() -> callback.completed(true, "MCP connecté : contrôle maintenu par notification Android."));
+                ui.post(() -> {
+                    if (requestEpoch != registrationEpoch) return;
+                    registering = false;
+                    lastContact = 0;
+                    lastError = "";
+                    settings.edit().putString("mcp_url", url).putBoolean("enabled", true).apply();
+                    AgentLog.add(app,"mcp","association au relais réussie");
+                    callback.completed(true, "Render activé");
+                });
             } catch(Exception e) {
                 AgentLog.add(app,"mcp","association refusée : "+e.getClass().getSimpleName());
-                ui.post(() -> callback.completed(false, "Association impossible : " + e.getMessage()));
+                ui.post(() -> {
+                    if (requestEpoch != registrationEpoch) return;
+                    registering = false;
+                    callback.completed(false, "Activation impossible. Vérifie le réseau puis réessaie.");
+                });
             }
         });
     }
     public void disable() {
+        registrationEpoch++;
+        registering = false;
         AgentLog.add(app,"mcp","désactivation demandée");
         settings.edit().putBoolean("enabled", false).apply();
-        running = false;generation++;
+        running = false;generation++;lastContact=0;
         ui.removeCallbacks(tick);
         finishPending(false, "MCP désactivé par le propriétaire.");
     }
@@ -297,7 +332,7 @@ public final class AgentClient {
         deliverPending();
     }
     public void stopServiceMode() {
-        running = false;generation++;
+        running = false;generation++;lastContact=0;
         ui.removeCallbacks(tick);
         incoming = null;
         finishPending(false, "Service MCP arrêté.");
@@ -594,6 +629,7 @@ public final class AgentClient {
         final String title=currentHandler==null?"":currentHandler.pageTitle();
         io.execute(() -> {
             JSONObject reply = null;
+            Exception error = null;
             try {
                 flushResult();
                 if(mustHeartbeat || SystemClock.elapsedRealtime()-lastHeartbeat>=10000L) {
@@ -612,17 +648,26 @@ public final class AgentClient {
                 if(!mustHeartbeat) {
                     reply = request("GET", "/agentbrowser/api/poll", null, true);
                 }
-                networkErrors = 0;lastError="";
-                lastContact=SystemClock.elapsedRealtime();
             } catch(Exception failure) {
-                networkErrors++;lastError=failure.getMessage()==null?"Réseau indisponible":failure.getMessage();
-                AgentLog.add(app,"réseau","échec relais #"+networkErrors+" : "+failure.getClass().getSimpleName());
+                error = failure;
             }
             final JSONObject result = reply;
+            final Exception pollError = error;
+            final long received = SystemClock.elapsedRealtime();
             ui.post(() -> {
                 inFlight = false;
                 if(!running||requestGeneration!=generation) {
                     if(running){ui.removeCallbacks(tick);ui.post(tick);}return;
+                }
+                // Never let an old request mark a newly enabled relay as connected.
+                if (pollError == null) {
+                    networkErrors = 0;
+                    lastError = "";
+                    lastContact = received;
+                } else {
+                    networkErrors++;
+                    lastError = pollError.getMessage() == null ? "Réseau indisponible" : pollError.getMessage();
+                    AgentLog.add(app,"réseau","échec relais #"+networkErrors+" : "+pollError.getClass().getSimpleName());
                 }
                 JSONObject command = result == null ? null : result.optJSONObject("command");
                 if(command != null && pending == null && command.has("id")) {

@@ -1,0 +1,124 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="settings_canvas">#0B1220</color>
+    <color name="settings_surface">#141F30</color>
+    <color name="settings_line">#26364B</color>
+    <color name="settings_ink">#F5F8FF</color>
+    <color name="settings_muted">#BAC9DE</color>
+    <color name="settings_mint">#74E6CB</color>
+    <color name="settings_amber">#FFD386</color>
+    <color name="settings_red">#FFACAD</color>
+
+    <style name="PrefsBlock">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:orientation">vertical</item>
+    </style>
+    <style name="PrefsCard" parent="PrefsBlock">
+        <item name="android:layout_marginBottom">10dp</item>
+        <item name="android:paddingLeft">14dp</item>
+        <item name="android:paddingRight">14dp</item>
+        <item name="android:paddingTop">7dp</item>
+        <item name="android:paddingBottom">12dp</item>
+        <item name="android:background">@drawable/prefs_card</item>
+    </style>
+    <style name="PrefsRow" parent="PrefsBlock">
+        <item name="android:orientation">horizontal</item>
+        <item name="android:gravity">center_vertical</item>
+    </style>
+    <style name="PrefsConnection" parent="PrefsCard">
+        <item name="android:paddingBottom">2dp</item>
+    </style>
+    <style name="PrefsIcon">
+        <item name="android:layout_width">34dp</item>
+        <item name="android:layout_height">34dp</item>
+        <item name="android:padding">7dp</item>
+        <item name="android:layout_marginEnd">10dp</item>
+        <item name="android:background">@drawable/prefs_tile</item>
+        <item name="android:importantForAccessibility">no</item>
+    </style>
+    <style name="PrefsText">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:textColor">@color/settings_muted</item>
+        <item name="android:textSize">14sp</item>
+        <item name="android:lineSpacingExtra">2dp</item>
+        <item name="android:paddingTop">4dp</item>
+        <item name="android:paddingBottom">6dp</item>
+    </style>
+    <style name="PrefsTitle" parent="PrefsText">
+        <item name="android:textColor">@color/settings_ink</item>
+        <item name="android:textSize">18sp</item>
+        <item name="android:fontFamily">sans-serif-medium</item>
+        <item name="android:layout_width">0dp</item>
+        <item name="android:layout_weight">1</item>
+    </style>
+    <style name="PrefsSection" parent="PrefsText">
+        <item name="android:textColor">@color/settings_ink</item>
+        <item name="android:textSize">19sp</item>
+        <item name="android:fontFamily">sans-serif-medium</item>
+        <item name="android:paddingTop">14dp</item>
+        <item name="android:paddingBottom">10dp</item>
+    </style>
+    <style name="PrefsToggle" parent="@android:style/Widget.Material.CompoundButton.Switch">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:minHeight">48dp</item>
+        <item name="android:switchPadding">10dp</item>
+        <item name="android:switchMinWidth">44dp</item>
+        <item name="android:textColor">@color/settings_ink</item>
+        <item name="android:textSize">16sp</item>
+        <item name="android:gravity">center_vertical</item>
+        <item name="android:fontFamily">sans-serif-medium</item>
+        <item name="android:showText">false</item>
+        <item name="android:saveEnabled">false</item>
+        <item name="android:thumbTint">@color/prefs_thumb</item>
+        <item name="android:trackTint">@color/prefs_track</item>
+    </style>
+    <style name="PrefsState" parent="PrefsToggle">
+        <item name="android:layout_width">wrap_content</item>
+        <item name="android:textColor">@color/prefs_thumb</item>
+        <item name="android:textSize">14sp</item>
+    </style>
+    <style name="PrefsExpand" parent="PrefsRow">
+        <item name="android:minHeight">48dp</item>
+        <item name="android:focusable">true</item>
+        <item name="android:clickable">true</item>
+        <item name="android:background">?android:attr/selectableItemBackground</item>
+    </style>
+    <style name="PrefsStatus" parent="PrefsText">
+        <item name="android:layout_width">0dp</item>
+        <item name="android:layout_weight">1</item>
+        <item name="android:layout_marginEnd">8dp</item>
+    </style>
+    <style name="PrefsArrow">
+        <item name="android:layout_width">22dp</item>
+        <item name="android:layout_height">22dp</item>
+        <item name="android:src">@drawable/prefs_down</item>
+        <item name="android:importantForAccessibility">no</item>
+    </style>
+    <style name="PrefsDetails" parent="PrefsBlock">
+        <item name="android:visibility">gone</item>
+        <item name="android:paddingBottom">12dp</item>
+    </style>
+    <style name="PrefsAction" parent="@android:style/Widget.Material.Button.Borderless">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:layout_marginTop">6dp</item>
+        <item name="android:minHeight">48dp</item>
+        <item name="android:padding">10dp</item>
+        <item name="android:textColor">@color/settings_mint</item>
+        <item name="android:textSize">15sp</item>
+        <item name="android:fontFamily">sans-serif-medium</item>
+        <item name="android:background">@drawable/prefs_action</item>
+        <item name="android:stateListAnimator">@null</item>
+        <item name="android:textAllCaps">false</item>
+    </style>
+    <style name="PrefsTab" parent="PrefsAction">
+        <item name="android:layout_width">0dp</item>
+        <item name="android:layout_weight">1</item>
+        <item name="android:layout_marginTop">0dp</item>
+        <item name="android:background">@drawable/prefs_tab</item>
+        <item name="android:textColor">@color/prefs_tab_text</item>
+    </style>
+</resources>

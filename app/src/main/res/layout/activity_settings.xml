@@ -1,92 +1,171 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
-    android:layout_width="match_parent"
-    android:layout_height="match_parent"
-    android:orientation="vertical"
-    android:background="#0D1423">
+    style="@style/PrefsBlock" android:layout_height="match_parent"
+    android:background="@color/settings_canvas">
 
-    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
-        android:orientation="vertical" android:paddingLeft="20dp" android:paddingRight="20dp"
-        android:paddingTop="18dp" android:paddingBottom="8dp">
-        <Button android:id="@+id/settings_back" android:layout_width="match_parent"
-            android:layout_height="48dp" android:text="‹ Revenir à mon espace" android:textAllCaps="false" />
-        <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
-            android:text="Réglages" android:textSize="25sp" android:textStyle="bold"
-            android:textColor="#FFFFFF" android:paddingTop="14dp" android:paddingBottom="10dp" />
-        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
-            android:orientation="horizontal" android:paddingBottom="5dp">
-            <Button android:id="@+id/settings_tab_general" android:layout_width="0dp"
-                android:layout_weight="1" android:layout_height="52dp"
-                android:contentDescription="Onglet Général"
-                android:text="Général" android:textAllCaps="false" />
-            <Button android:id="@+id/settings_tab_ai" android:layout_width="0dp"
-                android:layout_weight="1" android:layout_height="52dp"
-                android:contentDescription="Onglet IA locale"
-                android:text="IA locale" android:textAllCaps="false" />
-        </LinearLayout>
+    <LinearLayout style="@style/PrefsRow" android:paddingLeft="6dp"
+        android:paddingRight="18dp" android:paddingTop="4dp" android:paddingBottom="4dp">
+        <ImageButton android:id="@+id/settings_back" android:layout_width="48dp"
+            android:layout_height="48dp" android:src="@drawable/prefs_back"
+            android:contentDescription="Revenir à mon espace"
+            android:background="?android:attr/selectableItemBackgroundBorderless"/>
+        <TextView style="@style/PrefsTitle" android:text="Réglages"
+            android:textSize="24sp" android:textStyle="bold"/>
+        <TextView android:id="@+id/version" style="@style/PrefsText" android:layout_width="wrap_content"
+            android:textSize="13sp" android:gravity="end" android:maxWidth="106dp"/>
+    </LinearLayout>
+    <LinearLayout style="@style/PrefsRow" android:layout_marginLeft="16dp"
+        android:layout_marginRight="16dp" android:padding="4dp" android:background="@drawable/prefs_card">
+        <Button android:id="@+id/settings_tab_general" style="@style/PrefsTab" android:text="Général"/>
+        <Button android:id="@+id/settings_tab_ai" style="@style/PrefsTab" android:text="IA locale"/>
     </LinearLayout>
 
     <ScrollView android:id="@+id/settings_general_scroll" android:layout_width="match_parent"
         android:layout_height="0dp" android:layout_weight="1" android:fillViewport="true">
-        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
-            android:orientation="vertical" android:paddingLeft="20dp"
-            android:paddingRight="20dp" android:paddingBottom="20dp">
-    <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:text="Navigation locale" android:textColor="#69E2C6" android:textSize="17sp" android:paddingBottom="8dp" />
-    <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:text="Connexion Internet du téléphone ; aucun crédit d'API IA." android:textColor="#CAD8E9" android:paddingBottom="22dp" />
-    <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:text="Mise à jour automatique" android:textColor="#69E2C6" android:textSize="19sp" />
-    <TextView android:id="@+id/version" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="Version : 1.0.0" android:textColor="#FFFFFF" android:paddingVertical="12dp" />
-    <Switch android:id="@+id/auto_update" android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="48dp" android:text="Mise à jour automatique" android:textColor="#F1F5FF" />
-    <Button android:id="@+id/check_update" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="Rechercher et télécharger la mise à jour" android:textAllCaps="false" />
-    <Button android:id="@+id/install_update" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="Installer la mise à jour sur ce téléphone" android:textAllCaps="false" android:visibility="gone" />
-    <TextView android:id="@+id/update_status" android:layout_width="match_parent" android:layout_height="wrap_content" android:textColor="#CAD8E9" android:paddingVertical="14dp" />
-    <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:text="Mes connexions MCP · Render, Local 2 et Local 3" android:textColor="#69E2C6" android:textSize="19sp" android:paddingBottom="8dp" />
-    <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:text="Trois connexions indépendantes : Render historique, Local 2 et Local 3 sur le serveur personnel. Chaque interrupteur fonctionne séparément." android:textColor="#CAD8E9" android:paddingBottom="10dp" />
-    <TextView android:id="@+id/mcp_status" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="MCP désactivé" android:textColor="#FFFFFF" android:paddingBottom="12dp" />
-    <Button android:id="@+id/mcp_connect" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="Activer / reconnecter MCP" android:textAllCaps="false" />
-    <Button android:id="@+id/mcp_copy" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="Copier l'adresse MCP pour ChatGPT" android:textAllCaps="false" />
-    <Button android:id="@+id/mcp_diagnostic" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="Diagnostic connexion et commandes" android:textAllCaps="false" />
-    <Button android:id="@+id/mcp_disable" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="Désactiver MCP Render uniquement" android:textAllCaps="false" />
-    <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
-        android:text="Autonomie et autorisations" android:textColor="#69E2C6" android:textSize="19sp" android:paddingTop="20dp" android:paddingBottom="8dp" />
-    <Switch android:id="@+id/autonomous_mode" android:layout_width="match_parent" android:layout_height="wrap_content"
-        android:text="Mode autonome : agir sans demander à chaque étape"
-        android:textColor="#FFFFFF" android:paddingVertical="12dp" />
-    <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
-        android:text="À activer volontairement. ChatGPT pourra naviguer, cliquer et remplir des formulaires dans la WebView, y compris sur des sites connectés. Tu peux couper ce mode ici ou arrêter le MCP dans la notification. Les champs de mot de passe restent bloqués."
-        android:textColor="#CAD8E9" android:paddingBottom="12dp" />
-    <Switch android:id="@+id/preview_mode" android:layout_width="match_parent" android:layout_height="wrap_content"
-        android:text="Autoriser les aperçus visuels de la page dans ChatGPT"
-        android:textColor="#FFFFFF" android:paddingVertical="12dp" />
-    <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
-        android:text="Envoie une capture JPEG uniquement à la demande du plugin MCP. Les captures peuvent contenir des données privées de pages connectées. Ce n'est pas une WebView interactive intégrée à ChatGPT."
-        android:textColor="#CAD8E9" android:paddingBottom="12dp" />
-    <Button android:id="@+id/battery_settings" android:layout_width="match_parent" android:layout_height="wrap_content"
-        android:text="Protéger la connexion écran éteint"
-        android:textAllCaps="false" />
-    <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
-        android:text="Le service maintient la session écran éteint et se reconnecte au retour du réseau. Autorise la protection Batterie ci-dessus. Sur Honor/Huawei, autorise aussi le lancement et l’exécution en arrière-plan dans les réglages système. Ce mode utilise davantage de batterie. Téléphone complètement éteint : reprise après redémarrage, aucune connexion pendant l’arrêt."
-        android:textColor="#CAD8E9" android:paddingVertical="10dp" />
+        <LinearLayout style="@style/PrefsBlock" android:paddingLeft="16dp"
+            android:paddingRight="16dp" android:paddingBottom="24dp">
+            <TextView style="@style/PrefsSection" android:text="Connexions MCP"/>
 
-    <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:text="Le mode autonome mémorise ton accord pour tous les travaux du connecteur, après redémarrage et mise à jour. En mode manuel, chaque commande demande une validation. Ton adresse MCP reste privée." android:textColor="#CAD8E9" android:paddingVertical="12dp" />
-    <Button android:id="@+id/clear_history" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="Effacer l'historique local" android:textAllCaps="false" />
+            <LinearLayout style="@style/PrefsConnection">
+                <LinearLayout style="@style/PrefsRow">
+                    <ImageView style="@style/PrefsIcon" android:src="@drawable/prefs_cloud"
+                        android:backgroundTint="#163D40"/>
+                    <TextView android:id="@+id/render_title" style="@style/PrefsTitle" android:text="Render"/>
+                    <Switch android:id="@+id/render_switch" style="@style/PrefsState"/>
+                </LinearLayout>
+                <LinearLayout android:id="@+id/render_expand" style="@style/PrefsExpand">
+                    <TextView android:id="@+id/mcp_status" style="@style/PrefsStatus"/>
+                    <ImageView android:id="@+id/render_arrow" style="@style/PrefsArrow"/>
+                </LinearLayout>
+                <LinearLayout android:id="@+id/render_details" style="@style/PrefsDetails">
+                    <TextView android:id="@+id/render_help" style="@style/PrefsText"/>
+                    <Switch android:id="@+id/direct_switch" style="@style/PrefsToggle"
+                        android:text="Serveur direct Android" android:visibility="gone"/>
+                    <Button android:id="@+id/mcp_connect" style="@style/PrefsAction" android:text="Reconnecter Render"/>
+                    <Button android:id="@+id/mcp_copy" style="@style/PrefsAction" android:text="Copier l’adresse MCP"/>
+                </LinearLayout>
+            </LinearLayout>
 
+            <LinearLayout style="@style/PrefsConnection">
+                <LinearLayout style="@style/PrefsRow">
+                    <ImageView style="@style/PrefsIcon" android:src="@drawable/prefs_desktop"
+                        android:backgroundTint="#1C3657"/>
+                    <TextView android:id="@+id/local2_title" style="@style/PrefsTitle" android:text="Local 2"/>
+                    <Switch android:id="@+id/local2_switch" style="@style/PrefsState"/>
+                </LinearLayout>
+                <LinearLayout android:id="@+id/local2_expand" style="@style/PrefsExpand">
+                    <TextView android:id="@+id/local2_status" style="@style/PrefsStatus"/>
+                    <ImageView android:id="@+id/local2_arrow" style="@style/PrefsArrow"/>
+                </LinearLayout>
+                <LinearLayout android:id="@+id/local2_details" style="@style/PrefsDetails">
+                    <TextView style="@style/PrefsText"
+                        android:text="Connexion directe au PC. Utilise ton lien MCP ChatGPT ou Supabase. L’adresse reste sur le téléphone."/>
+                    <Button android:id="@+id/local2_config" style="@style/PrefsAction" android:text="Configurer le lien"/>
+                    <Button android:id="@+id/local2_paste" style="@style/PrefsAction" android:text="Coller le lien et activer"/>
+                    <Button android:id="@+id/local2_reconnect" style="@style/PrefsAction" android:text="Reconnecter Local 2"/>
+                    <TextView android:id="@+id/local2_info" style="@style/PrefsText"/>
+                </LinearLayout>
+            </LinearLayout>
+
+            <LinearLayout style="@style/PrefsConnection">
+                <LinearLayout style="@style/PrefsRow">
+                    <ImageView style="@style/PrefsIcon" android:src="@drawable/prefs_server"
+                        android:backgroundTint="#322D50"/>
+                    <TextView android:id="@+id/local3_title" style="@style/PrefsTitle" android:text="Local 3"/>
+                    <Switch android:id="@+id/local3_switch" style="@style/PrefsState"/>
+                </LinearLayout>
+                <LinearLayout android:id="@+id/local3_expand" style="@style/PrefsExpand">
+                    <TextView android:id="@+id/local3_status" style="@style/PrefsStatus"/>
+                    <ImageView android:id="@+id/local3_arrow" style="@style/PrefsArrow"/>
+                </LinearLayout>
+                <LinearLayout android:id="@+id/local3_details" style="@style/PrefsDetails">
+                    <TextView style="@style/PrefsText"
+                        android:text="Serveur personnel sans relais Render. Pour l’associer, crée une invitation avec app_invite dans ChatGPT. Elle est valable 15 minutes."/>
+                    <Button android:id="@+id/local3_pair" style="@style/PrefsAction" android:text="Associer mon serveur"/>
+                    <Button android:id="@+id/local3_reconnect" style="@style/PrefsAction" android:text="Reconnecter et actualiser les outils"/>
+                    <Switch android:id="@+id/local3_permissions" style="@style/PrefsToggle" android:text="Autorisations persistantes"/>
+                    <TextView style="@style/PrefsText"
+                        android:text="Avec le mode autonome, Local 3 peut naviguer, saisir du texte, gérer les fichiers et utiliser Studio sans redemander ton accord. Les validations du serveur restent applicables."/>
+                    <TextView android:id="@+id/local3_info" style="@style/PrefsText"/>
+                </LinearLayout>
+            </LinearLayout>
+
+            <Button android:id="@+id/mcp_diagnostic" style="@style/PrefsAction"
+                android:layout_marginTop="0dp" android:text="Diagnostic des connexions"/>
+            <Button android:id="@+id/notification_settings" style="@style/PrefsAction"
+                android:textColor="@color/settings_amber" android:visibility="gone"
+                android:text="Notifications bloquées · ouvrir les réglages"/>
+
+            <TextView style="@style/PrefsSection" android:text="Autorisations"/>
+            <LinearLayout style="@style/PrefsCard">
+                <Switch android:id="@+id/autonomous_mode" style="@style/PrefsToggle"
+                    android:text="Mode autonome"/>
+                <TextView style="@style/PrefsText"
+                    android:text="ChatGPT peut agir sur les sites connectés sans validation à chaque étape. Ton choix reste enregistré après un redémarrage."/>
+                <Switch android:id="@+id/preview_mode" style="@style/PrefsToggle"
+                    android:text="Partager les aperçus"/>
+                <TextView style="@style/PrefsText"
+                    android:text="Sur demande, ChatGPT peut recevoir une capture de page ou un extrait audio de 5 secondes. Ils peuvent contenir des données privées. Le micro reste coupé pour ces extraits."/>
+                <Button android:id="@+id/external_folders" style="@style/PrefsAction"
+                    android:text="Gérer les dossiers autorisés"/>
+            </LinearLayout>
+
+            <TextView style="@style/PrefsSection" android:text="Batterie et veille"/>
+            <LinearLayout style="@style/PrefsCard">
+                <TextView android:id="@+id/battery_status" style="@style/PrefsText"
+                    android:fontFamily="sans-serif-medium" android:textSize="15sp"/>
+                <TextView style="@style/PrefsText"
+                    android:text="Sur HONOR et Huawei, autorise aussi le lancement automatique et l’activité en arrière-plan pour limiter les coupures."/>
+                <Button android:id="@+id/battery_settings" style="@style/PrefsAction"
+                    android:text="Réglages de batterie Android"/>
+                <Switch android:id="@+id/eco_mode" style="@style/PrefsToggle" android:text="Mode éco MCP"/>
+                <TextView style="@style/PrefsText"
+                    android:text="Réduit la consommation. Les commandes peuvent arriver plus tard quand l’écran est éteint."/>
+            </LinearLayout>
+
+            <TextView style="@style/PrefsSection" android:text="Mises à jour"/>
+            <LinearLayout style="@style/PrefsCard">
+                <Switch android:id="@+id/auto_update" style="@style/PrefsToggle"
+                    android:text="Mise à jour automatique"/>
+                <TextView style="@style/PrefsText" android:text="Recherche sur GitHub. Tu confirmes chaque installation sur Android."/>
+                <TextView android:id="@+id/update_status" style="@style/PrefsText"
+                    android:textColor="@color/settings_ink"/>
+                <Button android:id="@+id/check_update" style="@style/PrefsAction"
+                    android:text="Vérifier les mises à jour"/>
+                <Button android:id="@+id/install_update" style="@style/PrefsAction"
+                    android:text="Installer la mise à jour" android:visibility="gone"/>
+            </LinearLayout>
+
+            <TextView style="@style/PrefsSection" android:text="Navigation et données"/>
+            <LinearLayout style="@style/PrefsCard">
+                <TextView style="@style/PrefsText" android:text="La navigation utilise la connexion du téléphone. Les transferts de fichiers peuvent reprendre après une interruption, jusqu’à 6 Go par fichier."/>
+                <Button android:id="@+id/publications" style="@style/PrefsAction"
+                    android:text="Publications et campagnes"/>
+                <Button android:id="@+id/clear_history" style="@style/PrefsAction"
+                    android:textColor="@color/settings_red" android:text="Effacer l’historique local"/>
+            </LinearLayout>
         </LinearLayout>
     </ScrollView>
 
     <ScrollView android:id="@+id/settings_ai_scroll" android:layout_width="match_parent"
         android:layout_height="0dp" android:layout_weight="1" android:visibility="gone"
         android:fillViewport="true">
-        <LinearLayout android:id="@+id/ai_settings_content"
-            android:layout_width="match_parent" android:layout_height="wrap_content"
-            android:orientation="vertical" android:paddingLeft="20dp"
-            android:paddingRight="20dp" android:paddingBottom="24dp">
-            <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
-                android:text="Assistant IA local" android:textSize="21sp"
-                android:textStyle="bold" android:textColor="#69E2C6"
-                android:paddingTop="16dp" android:paddingBottom="8dp"/>
-            <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
-                android:text="Réglages dédiés au modèle open source embarqué. Ce module n'altère ni les connexions MCP ni les données enregistrées."
-                android:textColor="#CAD8E9" android:paddingBottom="12dp"/>
+        <LinearLayout android:id="@+id/ai_settings_content" style="@style/PrefsBlock"
+            android:paddingLeft="16dp" android:paddingRight="16dp" android:paddingBottom="24dp">
+            <TextView style="@style/PrefsSection" android:text="Assistant sur le téléphone"/>
+            <LinearLayout style="@style/PrefsCard">
+                <Switch android:id="@id/local_ai_toggle" style="@style/PrefsToggle" android:text="Autoriser l’IA locale"/>
+                <TextView style="@style/PrefsText" android:text="ChatGPT peut consulter le modèle via Local 3. Il génère ses réponses hors ligne, sans cliquer ni publier."/>
+            </LinearLayout>
+            <TextView style="@style/PrefsSection" android:text="Modèle SmolLM2 · 135M"/>
+            <LinearLayout style="@style/PrefsCard">
+                <TextView android:id="@+id/ai_status" style="@style/PrefsText" android:textColor="@color/settings_ink"/>
+                <Button android:id="@+id/ai_download" style="@style/PrefsAction" android:text="Télécharger le modèle · 105 Mo"/>
+                <Button android:id="@+id/ai_delete" style="@style/PrefsAction" android:text="Supprimer le modèle"
+                    android:textColor="@color/settings_red"/>
+                <TextView style="@style/PrefsText" android:paddingTop="12dp"
+                    android:text="Modèle open source sous licence Apache 2.0. Il utilise deux fils d’exécution au maximum et libère la mémoire après chaque réponse."/>
+            </LinearLayout>
         </LinearLayout>
     </ScrollView>
 </LinearLayout>
