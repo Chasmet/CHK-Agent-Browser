@@ -1,3 +1,9 @@
+# Réglages · connexions MCP
+
+- Render, Local 2 et Local 3 ont chacun un interrupteur en haut de Réglages → Général. « Activé » indique ton choix. « Connecté » indique un échange récent avec le serveur.
+- Touche la ligne d’état pour afficher le lien, l’association ou la reconnexion du canal concerné. Une coupure de Render laisse les connexions locales activées.
+- Les autorisations, la batterie, les mises à jour et les données de navigation ont leurs propres rubriques. L’onglet IA locale indique si le modèle est installé et prêt.
+
 # Cut · API TikTok Sandbox
 
 - Compatibilité avec les deux hôtes de transfert HTTPS TikTok (standard et international). La validation refuse toujours les domaines étrangers, les redirections, les ports non standard et les URL malformées ; les diagnostics distinguent les causes sans révéler l’URL signée. Les reçus existants sont conservés sans renvoi automatique.

@@ -111,6 +111,11 @@ public final class LocalAiController {
             + (inferring.get() ? " · génération en cours" : "")
             + (lastError.isEmpty() ? "" : "\nDernière erreur : " + lastError);
     }
+    // The owner can free storage from Settings even when remote AI access is off.
+    void deleteModel(AgentClient.ResultCallback callback) {
+        boolean ok = !busy() && (!modelFile().exists() || modelFile().delete());
+        callback.finish(ok, ok ? "Modèle local supprimé." : "Modèle occupé ou suppression impossible.");
+    }
     public void command(JSONObject p, AgentClient.ResultCallback callback) {
         String op = p.optString("operation", "status");
         if ("status".equals(op)) {
@@ -139,8 +144,7 @@ public final class LocalAiController {
             return;
         }
         if ("delete".equals(op)) {
-            boolean ok = !busy() && (!modelFile().exists() || modelFile().delete());
-            callback.finish(ok, ok ? "Modèle local supprimé." : "Modèle occupé ou suppression impossible.");
+            deleteModel(callback);
             return;
         }
         if ("plan".equals(op)) {
