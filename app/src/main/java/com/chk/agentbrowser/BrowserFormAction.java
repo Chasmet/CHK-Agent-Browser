@@ -83,9 +83,15 @@ final class BrowserFormAction {
         if(!valid())return;
         web.evaluateJavascript(proof,raw->{
             if(!valid())return;
-            if("true".equals(raw)){callback.finish(true,message);return;}
+            if("true".equals(raw)){
+                callback.finish(true,"Saisie effectuée".equals(success)
+                    ?"Saisie confirmée par lecture du champ.":message);
+                return;
+            }
             if(attempt<2)UI.postDelayed(()->verify(message,attempt+1),250L);
-            else callback.finish(false,"État non confirmé après relecture du champ. Aucune action répétée.");
+            else callback.finish(false,"Saisie effectuée".equals(success)
+                ?"Saisie exécutée mais valeur non confirmée. Aucune saisie répétée."
+                :"État non confirmé après relecture du champ. Aucune action répétée.");
         });
     }
 }
