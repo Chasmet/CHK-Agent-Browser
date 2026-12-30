@@ -6,7 +6,7 @@ import java.util.*;
 
 /** Versioned, paged discovery usable even through the Windows 1.3.0 android_action tool. */
 final class WorkspaceCapabilities {
-    static final int VERSION=6;
+    static final int VERSION=7;
     private WorkspaceCapabilities(){}
     static JSONObject catalog(JSONObject args)throws Exception{
         List<JSONObject> all=new ArrayList<>();
@@ -24,6 +24,9 @@ final class WorkspaceCapabilities {
         add(all,"files_media_inspect","Aperçu universel selon signature, texte/PDF/Office/table/ZIP/SQLite/hex et propriétés médias.","path:string","offset:integer?","page:integer?","byte_offset:integer?");
         add(all,"files_verify","Présence, taille, SHA-256 ; erreur si l’empreinte attendue diffère.","path:string","expected_sha256:string?");
         add(all,"files_batch","Lot durable de 1 à 50 actions autorisées via le moteur de tâches, id stable.","id:string","operations:array");
+        add(all,"files_download","Lien HTTPS public vers Fichiers, sans cookies. start avec id, url et workspace_path, puis status ou cancel avec le même id. Contrôler completed et verified.","operation:string","id:string","url:string?","workspace_path:string?","size:integer?","sha256:string?");
+        add(all,"files_audit","Analyse locale sans suppression. start, status ou cancel avec id stable. Vues duplicates, large, folders, empty. Vérifier complete et skipped.","operation:string","id:string","folder:string?","min_bytes:integer?","duplicates:boolean?","view:string?","offset:integer?","limit:integer?");
+        add(all,"files_trash_manage","inspect pour inventorier avec snapshot et pagination. review prépare avec snapshot et ids ou all=true. Seul le propriétaire peut confirmer sur le téléphone.","operation:string","snapshot:string?","offset:integer?","limit:integer?","all:boolean?","ids:array?");
         add(all,"files_stat","Présence, type, taille et date du fichier.","path:string");
         add(all,"files_self_test","Teste les fichiers synthétiques, archives et paquets documentaires ; aucun média personnel lu.");
         add(all,"files_hash","Calcule SHA-256 sur le fichier Android complet.","path:string");
@@ -32,7 +35,7 @@ final class WorkspaceCapabilities {
         add(all,"files_mkdir","Crée un dossier sans écrasement ; le parent doit exister.","path:string");
         add(all,"files_write_text","Écriture UTF-8 atomique, 1 Mo ; overwrite explicite.","path:string","text:string","overwrite:boolean?");
         add(all,"files_edit_text","Modifie le texte seulement si SHA-256 attendu correspond ; conserve l’ancienne version en corbeille.","path:string","text:string","expected_sha256:string");
-        add(all,"files_read_text","Lecture progressive Unicode ou extraction des documents pris en charge.","path:string","offset:integer?","page:integer?","page_count:integer?");
+        add(all,"files_read_text","Lecture progressive. PDF sans page explicite, transmettre next_offset intact à offset jusqu’à -1, y compris au-delà de huit pages.","path:string","offset:integer?","page:integer?","page_count:integer?");
         add(all,"files_read_bytes","Lecture Base64 par blocs de 8 Ko (compatibilité).","path:string","offset:integer?");
         add(all,"files_copy","Copie fichier ou dossier privé sans écraser, vérifie SHA-256 des fichiers ; 5 000 entrées / 6 Go maximum.","path:string","destination:string");
         add(all,"files_move","Déplace ou renomme sans écraser.","path:string","destination:string");
@@ -46,7 +49,7 @@ final class WorkspaceCapabilities {
         add(all,"files_transfer_status","Relit le point de reprise durable après interruption.","id:string");
         add(all,"files_transfer_commit","Vérifie taille et SHA-256 puis publie atomiquement.","id:string");
         add(all,"files_transfer_abort","Annule un transfert non publié et retire ses blocs temporaires.","id:string");
-        add(all,"files_transfer_read","Export par blocs avec contrôle de version. Obtenir size/updated/sha256 via files_hash ; vérifier SHA-256 après assemblage.","path:string","offset:integer","size:integer","updated:integer");
+        add(all,"files_transfer_read","Export par blocs avec contrôle de version. Obtenir size/updated/sha256 via files_hash ; vérifier SHA-256 après assemblage. max_bytes de 1 à 14336, défaut 8192.","path:string","offset:integer","size:integer","updated:integer","max_bytes:integer?");
         add(all,"files_external","Dossiers SAF autorisés : operation external_roots, external_request_access, external_list, external_import, external_export, external_read_text, external_rename, external_mkdir. root_id requis hors roots/request_access. Export vérifié par relecture SHA-256.","operation:string","root_id:string?","path:string?","source:string?","destination:string?","name:string?","offset:integer?");
         add(all,"files_task","Tâches persistantes de 1..50 étapes : submit/status/resume/cancel. Ne répète pas automatiquement une action incertaine.","id:string","operation:string","steps:array?","offset:integer?","retry_failed:boolean?");
         add(all,"files_capabilities","Ce catalogue de schémas, 8 actions par page.","offset:integer?","query:string?");

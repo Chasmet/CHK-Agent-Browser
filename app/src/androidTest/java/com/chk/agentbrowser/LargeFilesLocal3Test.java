@@ -32,6 +32,24 @@ public final class LargeFilesLocal3Test {
             byte[] bytes=android.util.Base64.decode(result.getString("base64"),0);
             assertEquals(8192,bytes.length);assertArrayEquals(new byte[]{7,6,5,4},java.util.Arrays.copyOf(bytes,4));
             assertEquals(position+8192,result.getLong("next_offset"));assertEquals(size,result.getLong("size"));
+            args.put("max_bytes",14336);
+            JSONObject larger=WorkspaceTransfer.command(app,"files_transfer_read",args,(ok,text)->{});
+            assertEquals(position+14336,larger.getLong("next_offset"));
+            assertEquals(14336,android.util.Base64.decode(larger.getString("base64"),0).length);
+            byte[] ones=new byte[14336];
+            java.util.Arrays.fill(ones,(byte)0xff);
+            try(RandomAccessFile out=new RandomAccessFile(file,"rw")){out.seek(position);out.write(ones);}
+            args.put("updated",file.lastModified());
+            JSONObject bounded=WorkspaceTransfer.command(app,"files_transfer_read",args,(ok,text)->{});
+            byte[] decoded=android.util.Base64.decode(bounded.getString("base64"),0);
+            assertTrue(bounded.toString().length()<=23000);
+            assertTrue(decoded.length>0&&decoded.length<=14336);
+            assertEquals(position+decoded.length,bounded.getLong("next_offset"));
+            assertArrayEquals(java.util.Arrays.copyOf(ones,decoded.length),decoded);
+            try{
+                WorkspaceTransfer.command(app,"files_transfer_read",args.put("max_bytes",14337),(ok,text)->{});
+                fail("Bloc hors limite accepté");
+            }catch(java.io.IOException expected){assertTrue(expected.getMessage().contains("14336"));}
         }finally{file.delete();}
     }
     @Test public void workflowCanReferenceACompleteLargeResultInsteadOfATruncatedExcerpt()throws Exception{

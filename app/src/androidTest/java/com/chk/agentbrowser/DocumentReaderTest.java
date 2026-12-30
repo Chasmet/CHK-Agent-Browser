@@ -43,6 +43,35 @@ public class DocumentReaderTest {
         }finally{file.delete();}
     }
 
+    @Test public void offsetOnlyClientCanReachPageSeventeen()throws Exception{
+        Context app=InstrumentationRegistry.getInstrumentation().getTargetContext();
+        File file=new WorkspaceStore(app).file("pdf-cursor-"+UUID.randomUUID()+".pdf");
+        try{
+            PdfDocument document=new PdfDocument();
+            try{
+                Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);
+                paint.setTextSize(14f);
+                for(int n=1;n<=17;n++){
+                    PdfDocument.Page page=document.startPage(new PdfDocument.PageInfo.Builder(612,792,n).create());
+                    page.getCanvas().drawText("CONTROLE CHK LECTURE CONTINUE DU DOCUMENT NUMERO "+n,20,60,paint);
+                    document.finishPage(page);
+                }
+                try(FileOutputStream out=new FileOutputStream(file)){document.writeTo(out);}
+            }finally{document.close();}
+            long cursor=0;
+            for(int start:new int[]{1,9,17}){
+                JSONObject block=DocumentReader.pdfStream(app,file,cursor);
+                assertEquals(start,block.getInt("first_page"));
+                assertEquals(Math.min(17,start+7),block.getInt("last_page"));
+                assertTrue(block.getString("text").contains("NUMERO "+start));
+                cursor=block.getLong("next_offset");
+                assertEquals(start!=17,block.getBoolean("has_more"));
+                if(start!=17)assertTrue(cursor>Integer.MAX_VALUE);
+            }
+            assertEquals(-1L,cursor);
+        }finally{file.delete();}
+    }
+
     @Test public void readsLocalDocx()throws Exception{
         Context app=InstrumentationRegistry.getInstrumentation().getTargetContext();
         WorkspaceStore store=new WorkspaceStore(app);

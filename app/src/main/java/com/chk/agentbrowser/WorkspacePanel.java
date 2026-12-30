@@ -729,9 +729,10 @@ public final class WorkspacePanel {
         if(needsCategory()){chooseCategory(this::createMenu);return;}
         String targetFolder=folder,targetCategory=category;
         new AgentDialog.Builder(a).setTitle("Ajouter dans "+(folder.isEmpty()?categoryName(category):folder))
-            .setItems(new String[]{"Importer depuis le téléphone","Créer un dossier","Créer un document texte"},
+            .setItems(new String[]{"Importer depuis le téléphone","Créer un dossier","Créer un document texte","Télécharger depuis un lien"},
                 (d,i)->{
                     if(i==0){importPicker();return;}
+                    if(i==3){WorkspaceDownloadDialog.show(a,targetCategory,targetFolder,this::refresh);return;}
                     if(i==1)prompt("Nom du dossier","",name->work(()->{
                         WorkspaceStore s=new WorkspaceStore(a);
                         String dest=WorkspaceCategoryView.destination(s,targetCategory,targetFolder);
@@ -747,14 +748,16 @@ public final class WorkspacePanel {
     private void options(){
         boolean home=space.equals("files")&&folder.isEmpty()&&"all".equals(category);
         String[] choices=!space.equals("files")?new String[]{"Actualiser","Corbeille"}:
-            home?new String[]{"Actualiser","Téléchargements","Corbeille"}:
+            home?new String[]{"Actualiser","Téléchargements","Corbeille","Analyser le stockage CHK"}:
             new String[]{"Actualiser","Téléchargements","Corbeille",
-                grid?"Afficher en liste":"Afficher en grille","Trier","Sélectionner plusieurs"};
+                grid?"Afficher en liste":"Afficher en grille","Trier","Sélectionner plusieurs",
+                folder.isEmpty()?"Analyser le stockage CHK":"Analyser ce dossier"};
         new AgentDialog.Builder(a).setTitle("Options").setItems(choices,(d,i)->{
             if(i==0)refresh();
             else if(!space.equals("files"))trash();
             else if(i==1)downloads();
             else if(i==2)trash();
+            else if(i==choices.length-1)WorkspaceAuditDialog.show(a,folder);
             else if(i==3){grid=!grid;rememberDisplay();refresh();}
             else if(i==4)new AgentDialog.Builder(a).setTitle("Trier par")
                 .setItems(new String[]{"Nom","Plus récents","Plus volumineux"},(x,n)->{

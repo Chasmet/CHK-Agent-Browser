@@ -1,3 +1,11 @@
+# Fichiers · téléchargements, rangement et corbeille
+
+- Dans un dossier, ouvre **Créer / Importer → Télécharger depuis un lien**. Utilise un lien HTTPS direct accessible sans connexion au site. Tu peux suivre la progression et annuler avant la vérification. Pour un gros fichier, prévois jusqu’à deux fois sa taille et 64 Mio de marge pendant la copie. Le plafond est de 6 Go par fichier.
+- Dans **Options**, lance **Analyser ce dossier** ou **Analyser le stockage CHK** pour comparer les tailles et repérer les doublons par leur contenu. Aucune suppression automatique. Au-delà de 10 000 entrées, poursuis dans un sous-dossier.
+- La corbeille indique le poids de la sélection. Le connecteur local peut préparer une sélection. Vérifie-la avant de confirmer l’effacement définitif sur le téléphone.
+- Les lecteurs qui utilisent uniquement un décalage peuvent continuer au-delà des huit premières pages des PDF pris en charge.
+- La passerelle PC du dépôt prend en charge les transferts jusqu’à 6 Go avec reprise et contrôle SHA-256. Mets aussi à jour le composant PC pour en bénéficier. Le téléchargement direct sur téléphone fonctionne indépendamment du relais d’import.
+
 # Réglages · connexions MCP
 
 - Render, Local 2 et Local 3 ont chacun un interrupteur en haut de Réglages → Général. « Activé » indique ton choix. « Connecté » indique un échange récent avec le serveur.

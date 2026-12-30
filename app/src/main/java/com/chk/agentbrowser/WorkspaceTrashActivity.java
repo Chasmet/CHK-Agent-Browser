@@ -28,6 +28,7 @@ public final class WorkspaceTrashActivity extends Activity {
     private final LinkedHashSet<String> selected=new LinkedHashSet<>();
     private boolean notes,busy,loaded,mutating;
     private int sort;
+    private android.app.AlertDialog confirmation;
     private EditText search;
     private TextView count,subcount,selectAll,clear,emptyBin,sortButton,selectionCount,restoreButton,deleteButton,emptyTitle,emptyDescription,feedback;
     private LinearLayout emptyState,actions;
@@ -115,17 +116,29 @@ public final class WorkspaceTrashActivity extends Activity {
     }
     private void load(){
         if(busy)return;busy=true;loaded=false;selected.clear();updateControls();adapter.notifyDataSetChanged();
+        final WorkspaceTrash.Review review=notes?null:WorkspaceTrash.takeReview();
+        if(review!=null)search.setText("");
         WorkspaceCommands.IO.execute(()->{
             JSONArray data=null;String error=null;
             try{
                 WorkspaceStore s=new WorkspaceStore(this);
                 data=notes?s.deletedNoteEntries():s.trashEntries();
+                if(review!=null&&!review.snapshot.equals(WorkspaceTrash.snapshot(data)))
+                    error="La corbeille a changé. Vérifie la liste et sélectionne à nouveau.";
             }catch(Exception e){error="Impossible de charger la corbeille : "+String.valueOf(e.getMessage());}
             final JSONArray result=data;final String failure=error;
             WorkspaceCommands.UI.post(()->{
                 if(isFinishing()||isDestroyed())return;busy=false;loaded=result!=null;all.clear();
                 if(result!=null)for(int i=0;i<result.length();i++){JSONObject item=result.optJSONObject(i);if(item!=null)all.add(item);}
-                if(failure!=null)showMessage(failure);applyFilter();
+                if(failure!=null)showMessage(failure);
+                else if(review!=null){
+                    if(review.expiresAt<=android.os.SystemClock.elapsedRealtime())showMessage("Sélection expirée.");
+                    else{
+                        selected.addAll(review.ids);
+                        showMessage("Vérifie la sélection proposée avant de confirmer.");
+                    }
+                }
+                applyFilter();
             });
         });
     }
@@ -159,7 +172,8 @@ public final class WorkspaceTrashActivity extends Activity {
         enabled(search,loaded&&!busy);enabled(sortButton,loaded&&!busy);
         selectAll.setText(!visible.isEmpty()&&selected.size()==visible.size()?"Tout désélectionner":"Sélectionner tout");
         actions.setVisibility(!selected.isEmpty()?View.VISIBLE:View.GONE);
-        selectionCount.setText(selected.size()+" sélectionné"+(selected.size()>1?"s":""));
+        selectionCount.setText(selected.size()+" sélectionné"+(selected.size()>1?"s":"")
+            +(notes||selected.isEmpty()?"":" · "+sizeLabel(selectedRows())));
         enabled(restoreButton,!busy&&!selected.isEmpty());enabled(deleteButton,!busy&&!selected.isEmpty());enabled(clear,!busy);
     }
     private void selectVisible(){
@@ -168,12 +182,41 @@ public final class WorkspaceTrashActivity extends Activity {
         adapter.notifyDataSetChanged();updateControls();
     }
     private ArrayList<JSONObject> selectedRows(){ArrayList<JSONObject> rows=new ArrayList<>();for(JSONObject item:all)if(selected.contains(item.optString("id")))rows.add(item);return rows;}
+    private String sizeLabel(List<JSONObject> items){
+        long total=0;boolean unknown=false;
+        for(JSONObject item:items){
+            long bytes=item.optLong("size",-1);
+            unknown|=bytes<0;
+            total=WorkspaceTrash.addBytes(total,bytes);
+        }
+        return formatSize(total)+(unknown?" + tailles inconnues":"");
+    }
     private void confirmDelete(ArrayList<JSONObject> items,boolean everything){
-        if(busy||!loaded||items.isEmpty())return;
+        if(busy||!loaded||items.isEmpty()||!hasWindowFocus()||confirmation!=null)return;
         int n=items.size();String title=everything?"Vider la corbeille ?":"Supprimer définitivement ?";
-        AgentDialog.watch(new android.app.AlertDialog.Builder(this,android.R.style.Theme_Material_Light_Dialog_Alert).setTitle(title)
-            .setMessage(n+" élément"+(n>1?"s seront supprimés définitivement.":" sera supprimé définitivement.")+" Cette action est irréversible. Les fichiers et notes non supprimés ne seront pas touchés.")
-            .setNegativeButton("Annuler",null).setPositiveButton(everything?"Vider définitivement":"Supprimer définitivement",(d,w)->perform(items,true)).create()).show();
+        StringBuilder message=new StringBuilder(n+" élément"+(n>1?"s":""));
+        if(!notes)message.append(" · ").append(sizeLabel(items));
+        message.append("\n\n");
+        for(int i=0;i<Math.min(n,4);i++){
+            String label=name(items.get(i)).replace('\n',' ').replace('\r',' ');
+            message.append("• ").append(label.length()>72?label.substring(0,69)+"…":label).append('\n');
+        }
+        if(n>4)message.append("… et ").append(n-4).append(" autre(s)\n");
+        message.append("\nCette suppression est irréversible. Seuls les éléments indiqués de la corbeille ")
+                .append(notes?"Notes":"Fichiers").append(" seront effacés.");
+        // Do not register this final confirmation with remote agent controls.
+        confirmation=new android.app.AlertDialog.Builder(this,android.R.style.Theme_Material_Light_Dialog_Alert)
+            .setTitle(title).setMessage(message.toString()).setNegativeButton("Annuler",null)
+            .setPositiveButton(everything?"Vider définitivement":"Supprimer définitivement",(d,w)->{
+                if(!isFinishing()&&!isDestroyed())perform(items,true);
+            }).create();
+        confirmation.setOnDismissListener(d->confirmation=null);
+        confirmation.show();
+        confirmation.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setFilterTouchesWhenObscured(true);
+    }
+    @Override protected void onPause(){
+        if(confirmation!=null)confirmation.dismiss();
+        super.onPause();
     }
     private void perform(ArrayList<JSONObject> items,boolean purge){
         if(busy||!loaded||items.isEmpty())return;

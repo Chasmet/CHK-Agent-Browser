@@ -10,6 +10,7 @@ import java.util.Arrays;
 /** Disk checkpoints, bounded chunks and a verified atomic publish. Called on WorkspaceCommands.IO. */
 final class WorkspaceTransfer {
     static final int CHUNK=8192;
+    static final int MAX_EXPORT_CHUNK=14336;
     static final int UPLOAD_CHUNK=49152;
     private WorkspaceTransfer(){}
     static String hash(File file)throws Exception{
@@ -34,12 +35,22 @@ final class WorkspaceTransfer {
             long size=source.length(),modified=source.lastModified(),offset=p.getLong("offset");
             if(p.getLong("size")!=size||p.getLong("updated")!=modified)throw new IOException("Source modifiée : relire files_hash avant de reprendre.");
             if(offset<0||offset>size)throw new IOException("Position invalide.");
-            byte[] bytes=new byte[(int)Math.min(CHUNK,size-offset)];
+            long requested=p.optLong("max_bytes",CHUNK);
+            if(requested<1||requested>MAX_EXPORT_CHUNK)throw new IOException("Bloc demandé hors de 1 à 14336 octets.");
+            byte[] bytes=new byte[(int)Math.min(requested,size-offset)];
             try(RandomAccessFile in=new RandomAccessFile(source,"r")){in.seek(offset);in.readFully(bytes);}
             if(size!=source.length()||modified!=source.lastModified())throw new IOException("Source modifiée pendant la lecture.");
-            return new JSONObject().put("path",path).put("offset",offset).put("size",size).put("updated",modified)
-                .put("base64",Base64.encodeToString(bytes,Base64.NO_WRAP)).put("chunk_sha256",hash(new ByteArrayInputStream(bytes)))
-                .put("next_offset",offset+bytes.length<size?offset+bytes.length:-1);
+            JSONObject row=new JSONObject().put("path",path).put("offset",offset).put("size",size).put("updated",modified);
+            // Slash escaping in Android JSON can inflate Base64 past the Local 2 envelope.
+            int count=bytes.length;
+            while(true){
+                row.put("base64",Base64.encodeToString(bytes,0,count,Base64.NO_WRAP))
+                    .put("chunk_sha256",hash(new ByteArrayInputStream(bytes,0,count)))
+                    .put("next_offset",offset+count<size?offset+count:-1);
+                if(row.toString().length()<=23000)return row;
+                if(count<=1)throw new IOException("Chemin trop long pour le transfert.");
+                count=count>CHUNK?CHUNK:count/2;
+            }
         }
         String id=p.getString("id");File journal=AgentFiles.journal(c,"transfers",id),part=new File(journal.getParentFile(),id+".part");
         JSONObject state;
