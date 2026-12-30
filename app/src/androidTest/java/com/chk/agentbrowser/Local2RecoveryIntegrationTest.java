@@ -136,6 +136,54 @@ public final class Local2RecoveryIntegrationTest {
         assertFalse(AgentService.state(app).getBoolean("running"));
         assertTrue(stopped.getString("last_stop").contains("propriétaire"));
     }
+    // Emulator only. Never change the screen or keyguard on the owner's phone.
+    private void emulatorPowerKey(String key) throws Exception {
+        try (InputStream out=new android.os.ParcelFileDescriptor.AutoCloseInputStream(
+                instrument.getUiAutomation().executeShellCommand("input keyevent "+key))) {
+            while(out.read()!=-1) { /* wait for input to finish */ }
+        }
+    }
+
+    @Test public void emulatorRunsWorkspaceCommandWithDisplayOff() throws Exception {
+        String hardware=android.os.Build.HARDWARE;
+        Assume.assumeTrue("ranchu".equals(hardware) || "goldfish".equals(hardware));
+        android.app.KeyguardManager keys=(android.app.KeyguardManager)app.getSystemService(Context.KEYGUARD_SERVICE);
+        android.os.PowerManager power=(android.os.PowerManager)app.getSystemService(Context.POWER_SERVICE);
+        Assume.assumeTrue(!keys.isDeviceSecure() && power.isInteractive());
+        render.edit().putBoolean("autonomous_mode",true).putBoolean("eco_mode",false).commit();
+        local.edit().putBoolean("enabled",true).putString("url","").commit();
+        screen=(SettingsActivity)instrument.startActivitySync(new Intent(app,SettingsActivity.class)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        JSONObject before=awaitForeground(true);
+        instrument.waitForIdleSync();
+        try {
+            emulatorPowerKey("KEYCODE_SLEEP");
+            for(int i=0;i<60 && power.isInteractive();i++)Thread.sleep(50L);
+            assertFalse("Emulator display still interactive",power.isInteractive());
+            java.util.concurrent.CountDownLatch received=new java.util.concurrent.CountDownLatch(1);
+            java.util.concurrent.atomic.AtomicReference<String> reply=new java.util.concurrent.atomic.AtomicReference<>();
+            JSONObject cmd=new JSONObject().put("action","workspace_status").put("args",new JSONObject());
+            instrument.runOnMainSync(()->AgentClient.get(app).executeTaskStep(cmd,
+                    new AgentClient.ResultCallback(){
+                        @Override public boolean isLocal2(){return true;}
+                        @Override public void finish(boolean ok,String message){
+                            reply.set(message);
+                            received.countDown();
+                        }
+                    }));
+            assertTrue("No background reply",received.await(15,java.util.concurrent.TimeUnit.SECONDS));
+            JSONObject state=new JSONObject(reply.get()).getJSONObject("background_service");
+            assertFalse(state.getBoolean("interactive"));
+            assertTrue(state.getBoolean("foreground"));
+            assertTrue(state.getBoolean("cpu_lock_held"));
+            assertTrue(state.getInt("screen_off_commands")>before.getInt("screen_off_commands"));
+            assertTrue(AgentService.recentCommand());
+        } finally {
+            emulatorPowerKey("KEYCODE_WAKEUP");
+            for(int i=0;i<60 && !power.isInteractive();i++)Thread.sleep(50L);
+        }
+    }
+
     @Test public void rapidStopRecoveryBacksOffInsteadOfCreatingAnImmediateLoop(){
         assertEquals(60000,AgentService.recoveryDelay(1));assertEquals(120000,AgentService.recoveryDelay(2));
         assertEquals(240000,AgentService.recoveryDelay(3));assertEquals(900000,AgentService.recoveryDelay(10));

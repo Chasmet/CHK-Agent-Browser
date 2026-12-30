@@ -39,3 +39,6 @@ node validation/test_youtube_shorts.cjs
 
 javac -d "$task_tmp" "$browser_src/PdfCursor.java" validation/PdfCursorChecks.java
 java -cp "$task_tmp" com.chk.agentbrowser.PdfCursorChecks
+
+javac -d "$task_tmp" "$browser_src/SessionPowerPolicy.java" validation/SessionPowerChecks.java
+java -cp "$task_tmp" com.chk.agentbrowser.SessionPowerChecks

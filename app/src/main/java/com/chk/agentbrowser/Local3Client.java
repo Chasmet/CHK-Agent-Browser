@@ -150,6 +150,7 @@ public final class Local3Client {
     public void setEnabled(boolean on){
         if(!on)stop();
         p.edit().putBoolean("enabled",on).apply();
+        if(!on)main.post(()->AgentClient.get(app).closeRetainedBrowserIfIdle());
         consentChanged();
         if(on){status=paired()?"Connexion à CHK Universal Control":"Association nécessaire";start();}
     }

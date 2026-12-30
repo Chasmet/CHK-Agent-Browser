@@ -118,9 +118,13 @@ final class WorkspaceDownload {
         }
     }
 
+    static boolean temporaryName(String name) {
+        return name != null && name.matches("chk-import-[a-f0-9-]{36}[.]part");
+    }
+
     /** Delete only the transient, uniquely named Android job CHK itself created. */
     static void cleanup(Context app, JSONObject row) {
-        if (!row.optBoolean("direct_workspace") || !row.optString("filename").matches("chk-import-[a-f0-9-]{36}[.]part"))
+        if (!row.optBoolean("direct_workspace") || !temporaryName(row.optString("filename")))
             return;
         try {
             DownloadManager manager = (DownloadManager) app.getSystemService(Context.DOWNLOAD_SERVICE);

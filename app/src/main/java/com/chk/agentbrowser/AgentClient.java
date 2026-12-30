@@ -37,8 +37,8 @@ public final class AgentClient {
     private Activity screen;
     private CommandHandler handler;
     private CommandHandler backgroundHandler;
-    // Local 2 keeps the real Android browser while ChatGPT/Settings is in front.
-    // It must never silently switch to the separate legacy Render WebView.
+    // Keep ownership of the Android tabs independently of foreground focus.
+    // The local channels must never silently switch to the relay's fallback WebView.
     private Activity local2Screen;
     private CommandHandler local2Handler;
     private BackgroundBrowser retainedLocal2;
@@ -99,16 +99,25 @@ public final class AgentClient {
     boolean commandEnabled(ResultCallback callback) {
         return callback.isLocal3() ? Local3Client.get(app).enabled() : callback.isLocal2() ? Local2Client.get(app).enabled() : isEnabled();
     }
-    private CommandHandler local2Browser() {
-        return local2Screen != null && !local2Screen.isFinishing() && !local2Screen.isDestroyed()
-            ? local2Handler : (isAutonomous() && (Local2Client.get(app).enabled() || Local3Client.get(app).enabled()) ? retainedLocal2 : null);
+    private CommandHandler ownerBrowser() {
+        if(local2Screen!=null&&!local2Screen.isFinishing()&&!local2Screen.isDestroyed()&&local2Handler!=null)
+            return local2Handler;
+        return isAutonomous()?retainedLocal2:null;
     }
+    boolean hasOwnerBrowser(){return ownerBrowser()!=null;}
+    private CommandHandler local2Browser() {
+        CommandHandler owner=ownerBrowser();
+        return owner!=null&&owner==retainedLocal2&&!Local2Client.get(app).enabled()&&!Local3Client.get(app).enabled()?null:owner;
+    }
+    private boolean keepOwnerTabs(){
+        return isAutonomous()&&(isEnabled()||Local2Client.get(app).enabled()||Local3Client.get(app).enabled());
+    }
+    void closeRetainedBrowserIfIdle(){if(!keepOwnerTabs())closeRetainedBrowser();}
     CommandHandler controlBrowser(ResultCallback cb){return cb.isLocal2()||cb.isLocal3()?local2Browser():activeHandler();}
     // Retain the actual owner's WebViews, not a second browser loaded from a URL.
     boolean retainBrowser(Activity activity, java.util.List<android.webkit.WebView> tabs,
                           android.webkit.WebView selected) {
-        if(local2Screen!=activity || !isAutonomous() || !(Local2Client.get(app).enabled() || Local3Client.get(app).enabled())
-                || tabs.isEmpty())return false;
+        if(local2Screen!=activity || !keepOwnerTabs() || tabs.isEmpty())return false;
         closeRetainedBrowser();
         retainedLocal2=new BackgroundBrowser(app,new java.util.ArrayList<>(tabs),selected);
         local2Screen=null;local2Handler=null;
@@ -128,7 +137,7 @@ public final class AgentClient {
     }
     JSONObject local2BrowserStatus() {
         JSONObject value = new JSONObject();
-        CommandHandler browser = local2Browser();
+        CommandHandler browser = ownerBrowser();
         try {
             value.put("local2_enabled", Local2Client.get(app).enabled())
                 .put("local3_enabled", Local3Client.get(app).enabled())
@@ -259,8 +268,12 @@ public final class AgentClient {
     }
     void nativeScreenChanged(){ui.post(this::deliverPending);}
     private CommandHandler activeHandler() {
-        return screen!=null && handler!=null ? handler :
-            (isAutonomous()?backgroundHandler:null);
+        if(screen!=null&&handler!=null&&!screen.isFinishing()&&!screen.isDestroyed())return handler;
+        if(!isEnabled()||!isAutonomous())return null;
+        // A paused Activity still owns its DOM, draft fields and upload state.
+        // Never reconstruct that session by loading its URL into a second WebView.
+        CommandHandler owner=ownerBrowser();
+        return owner!=null?owner:backgroundHandler;
     }
     private synchronized String token() {
         String key = settings.getString("device_token", "");
@@ -312,6 +325,7 @@ public final class AgentClient {
         registering = false;
         AgentLog.add(app,"mcp","désactivation demandée");
         settings.edit().putBoolean("enabled", false).apply();
+        ui.post(this::closeRetainedBrowserIfIdle);
         running = false;generation++;lastContact=0;
         ui.removeCallbacks(tick);
         finishPending(false, "MCP désactivé par le propriétaire.");
@@ -359,10 +373,6 @@ public final class AgentClient {
             if (!isAutonomous()) {
                 reply.finish(false, "Autorise le mode autonome dans les réglages CHK."); return;
             }
-            CommandHandler receiver = activeHandler();
-            if (receiver == null) {
-                reply.finish(false, "Aucun navigateur CHK actif."); return;
-            }
             JSONObject command = new JSONObject();
             try {
                 command.put("id", "direct-local");
@@ -372,7 +382,10 @@ public final class AgentClient {
                 reply.finish(false, "Commande invalide."); return;
             }
             try {
-                receiver.onCommand(command, (ok, message) -> reply.finish(ok, message));
+                executeTaskStep(command,new ResultCallback(){
+                    public boolean isActive(){return reply.isActive()&&isEnabled()&&isDirectMode()&&isAutonomous();}
+                    public void finish(boolean ok,String message){reply.finish(ok,message);}
+                });
             } catch (RuntimeException fail) {
                 reply.finish(false, "Erreur locale : " + fail.getClass().getSimpleName());
             }
@@ -605,6 +618,7 @@ public final class AgentClient {
                     reply.finish(false, "Texte trop long."); return;
                 }
                 JSONObject cmd = new JSONObject().put("id","local2").put("action",translated).put("args",args);
+                AgentService.commandStarted();
                 receiver.onCommand(cmd, new ResultCallback() {
                     @Override public boolean isLocal2() { return true; }
                         @Override public boolean isLocal3() { return third; }
@@ -627,6 +641,7 @@ public final class AgentClient {
         final CommandHandler currentHandler=activeHandler();
         final String page=currentHandler==null?"":currentHandler.pageUrl();
         final String title=currentHandler==null?"":currentHandler.pageTitle();
+        final String source=currentHandler==null?"none":currentHandler.sessionSource();
         io.execute(() -> {
             JSONObject reply = null;
             Exception error = null;
@@ -640,7 +655,7 @@ public final class AgentClient {
                     info.put("keyboard_version",1);
                     info.put("desktop_version",1);
                     info.put("publication_version",1);
-                    info.put("session_source",currentHandler==null?"none":currentHandler.sessionSource());
+                    info.put("session_source",source);
                     info.put("executing_id",settings.getString("executing_id",""));
                     request("POST", "/agentbrowser/api/heartbeat", info, true);
                     lastHeartbeat=SystemClock.elapsedRealtime();
@@ -685,7 +700,8 @@ public final class AgentClient {
                     deliverPending();
                 }
                 ui.removeCallbacks(tick);
-                ui.postDelayed(tick, RelayPolicy.pollDelay(networkErrors,pending!=null,screen!=null));
+                boolean responsive=screen!=null||(isAutonomous()&&!isEcoMode()&&AgentService.recentCommand());
+                ui.postDelayed(tick, RelayPolicy.pollDelay(networkErrors,pending!=null,responsive));
             });
         });
     }
@@ -693,14 +709,17 @@ public final class AgentClient {
         if(!cb.isActive())return;
         String action = command.optString("action", "");
         if(WorkspaceCommands.handles(action)) {
+            AgentService.commandStarted();
             WorkspaceCommands.run(app, action, command.optJSONObject("args") == null
                 ? new JSONObject() : command.optJSONObject("args"), new ResultCallback() {
                     public boolean isLocal2() { return cb.isLocal2(); }
                     public boolean isLocal3() { return cb.isLocal3(); }
                     public boolean isActive() { return cb.isActive(); }
                     public void finish(boolean ok, String message) {
-                        CommandHandler browser = controlBrowser(cb);
-                        if(ok && browser != null) browser.workspaceChanged();
+                        if(ok)ui.post(()->{
+                            CommandHandler browser=controlBrowser(cb);
+                            if(browser!=null)browser.workspaceChanged();
+                        });
                         cb.finish(ok, message);
                     }
                 });
@@ -708,12 +727,15 @@ public final class AgentClient {
         }
         CommandHandler receiver=DesktopCommands.nativeTarget(command)?DesktopCommands.handler(app):KeyboardCommands.nativeTarget(command)?NativeKeyboard.handler(app):controlBrowser(cb);
         if(receiver==null){cb.finish(false,"Aucun écran CHK ou moteur web disponible.");return;}
+        AgentService.commandStarted();
         receiver.onCommand(command,cb);
     }
     private void deliverPending() {
-        CommandHandler receiver=pending!=null&&DesktopCommands.nativeTarget(pending)?DesktopCommands.handler(app):pending!=null&&KeyboardCommands.nativeTarget(pending)?NativeKeyboard.handler(app):activeHandler();
-        if(pending == null || presenting || receiver == null ||
-            (screen != null && screen.isFinishing()))return;
+        if(pending==null||presenting)return;
+        final boolean autonomous=isAutonomous();
+        CommandHandler receiver=DesktopCommands.nativeTarget(pending)?DesktopCommands.handler(app):KeyboardCommands.nativeTarget(pending)?NativeKeyboard.handler(app):activeHandler();
+        boolean independent=autonomous&&WorkspaceCommands.handles(pending.optString("action",""));
+        if(!independent&&(receiver==null||(screen!=null&&screen.isFinishing())))return;
         if(SystemClock.elapsedRealtime() - receivedAt >= COMMAND_TIMEOUT_MS) {
             finishPending(false, "Commande expirée."); return;
         }
@@ -730,13 +752,17 @@ public final class AgentClient {
         ResultCallback callback=new ResultCallback(){
             @Override public boolean isActive(){
                 JSONObject active=pending;
-                return isEnabled()&&active==command;
+                return isEnabled()&&active==command&&(!autonomous||isAutonomous());
             }
             @Override public void finish(boolean approved,String text){ui.post(()->{
                 if(pending==command)finishPending(approved,text);
             });}
         };
-        try{receiver.onCommand(command,callback);}
+        try{
+            // Autonomous file operations must survive destruction of the Activity.
+            if(autonomous)executeTaskStep(command,callback);
+            else receiver.onCommand(command,callback);
+        }
         catch(RuntimeException failure){finishPending(false,"Commande interrompue : "+failure.getClass().getSimpleName());}
     }
     private void finishPending(boolean ok, String message) {

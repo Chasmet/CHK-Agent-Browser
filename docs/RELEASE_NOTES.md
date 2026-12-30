@@ -1,3 +1,10 @@
+# Continuer à travailler en arrière-plan
+
+- En mode autonome, tu peux quitter CHK en cours de navigation. Le relais garde le même onglet et son formulaire tant qu’Android conserve la session en mémoire. Les commandes Fichiers et Notes ne dépendent plus d’une page ouverte.
+- À la fin d’un téléchargement direct dans Fichiers, Android peut relancer la vérification et la copie sans rouvrir CHK. Le traitement conserve la destination et évite les doubles copies.
+- Dans **Réglages → Général → Batterie et veille**, vérifie les restrictions Android et le compteur de commandes reçues écran éteint. Désactive le mode éco MCP pour privilégier la réactivité. Cela consomme plus de batterie.
+- CHK demande une reconnexion en sortie de veille profonde. Android peut toujours retarder les tâches et le réseau. Les actions nécessitant ta confirmation restent en attente de ton accord.
+
 # Fichiers · téléchargements, rangement et corbeille
 
 - Dans un dossier, ouvre **Créer / Importer → Télécharger depuis un lien**. Utilise un lien HTTPS direct accessible sans connexion au site. Tu peux suivre la progression et annuler avant la vérification. Pour un gros fichier, prévois jusqu’à deux fois sa taille et 64 Mio de marge pendant la copie. Le plafond est de 6 Go par fichier.

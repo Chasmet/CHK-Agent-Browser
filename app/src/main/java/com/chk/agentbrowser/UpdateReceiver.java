@@ -23,6 +23,11 @@ public final class UpdateReceiver extends BroadcastReceiver {
         Context app=context.getApplicationContext();
         new Thread(() -> {
             try {
+                try {
+                    if (id >= 0) WorkspaceDownloadJob.onDownloadComplete(app, id);
+                } catch (Exception failure) {
+                    AgentLog.add(app,"Fichiers","Fin de téléchargement à reprendre : "+failure.getClass().getSimpleName());
+                }
                 UpdateManager updater=new UpdateManager(app);
                 if(!updater.isOurDownload(id))return;
                 File apk=updater.completedApk();
