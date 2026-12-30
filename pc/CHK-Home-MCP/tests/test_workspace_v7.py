@@ -8,6 +8,21 @@ from android_tools import catalog, route
 
 
 class WorkspaceTools(unittest.TestCase):
+    def test_offscreen_operations(self):
+        operations = [
+            ("inspect", dict(path="modele.glb", expected_size=30, expected_sha256="b"*64)),
+            ("open", dict(path="modele.glb", background=True)),
+            ("render", dict(path="modele.glb", width=400, height=360, test_animation=True,
+                            time_s=0.25, animation_index=0, zoom=1.25, yaw=-15, pitch=10)),
+            ("render", dict(path="a.pdf", page=2, compute_sha256=True, metadata_only=True)),
+        ]
+        props = next(x for x in catalog() if x["name"] == "android_files")["inputSchema"]["properties"]
+        for operation, payload in operations:
+            fields = dict(operation=operation, **payload)
+            self.assertTrue(set(fields) <= set(props))
+            self.assertIn(operation, props["operation"]["enum"])
+            self.assertEqual(route("android_files", fields), ("files_"+operation, payload))
+
     def test_new_routes_and_round_trip(self):
         operations = [
             ("download", dict(command="start", id="video", workspace_path="film.mp4",

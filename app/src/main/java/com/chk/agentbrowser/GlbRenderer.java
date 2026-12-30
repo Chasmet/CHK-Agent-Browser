@@ -5,6 +5,7 @@ import android.content.Context;
 import android.content.pm.ConfigurationInfo;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.view.Choreographer;
 import android.view.Surface;
 import android.view.SurfaceView;
@@ -20,6 +21,7 @@ import com.google.android.filament.RenderableManager;
 import com.google.android.filament.Renderer;
 import com.google.android.filament.Scene;
 import com.google.android.filament.SwapChain;
+import com.google.android.filament.SwapChainFlags;
 import com.google.android.filament.Texture;
 import com.google.android.filament.TransformManager;
 import com.google.android.filament.View;
@@ -34,8 +36,12 @@ import com.google.android.filament.gltfio.ResourceLoader;
 import com.google.android.filament.gltfio.UbershaderProvider;
 
 import java.nio.ByteBuffer;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executor;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
-/** Native, offline glTF renderer. All Filament calls are confined to the Android UI thread. */
+/** Each engine belongs exclusively to its creating thread (UI or preview worker). */
 final class GlbRenderer implements Choreographer.FrameCallback {
     interface Listener {
         void onProgress(int percent);
@@ -47,8 +53,8 @@ final class GlbRenderer implements Choreographer.FrameCallback {
     private static final long FRAME_INTERVAL_NS = 33_333_333L;
     private final SurfaceView surface;
     private final Listener listener;
-    private final Handler main = new Handler(Looper.getMainLooper());
-    private final Choreographer choreographer = Choreographer.getInstance();
+    private final Handler main;
+    private final Choreographer choreographer;
     private Engine engine;
     private Renderer renderer;
     private Scene scene;
@@ -78,10 +84,20 @@ final class GlbRenderer implements Choreographer.FrameCallback {
     private double yaw, pitch, radius = 1.0, distance = 4.0, fittedDistance = 4.0;
 
     GlbRenderer(SurfaceView surface, Listener listener) {
+        this(surface.getContext(), surface, listener, 1, 1);
+    }
+
+    GlbRenderer(Context app, int w, int h) {
+        this(app, null, null, w, h);
+    }
+
+    private GlbRenderer(Context context, SurfaceView surface, Listener listener, int initialWidth, int initialHeight) {
+        this.main = surface == null ? null : new Handler(Looper.getMainLooper());
+        this.choreographer = surface == null ? null : Choreographer.getInstance();
         this.surface = surface;
         this.listener = listener;
         try {
-            ActivityManager activityManager = (ActivityManager) surface.getContext()
+            ActivityManager activityManager = (ActivityManager) context
                     .getSystemService(Context.ACTIVITY_SERVICE);
             ConfigurationInfo configuration = activityManager == null
                     ? null : activityManager.getDeviceConfigurationInfo();
@@ -115,6 +131,15 @@ final class GlbRenderer implements Choreographer.FrameCallback {
             addLight(0, -0.5f, -0.8f, -1.0f, 65_000.0f);
             addLight(1, 0.7f, 0.1f, 1.0f, 20_000.0f);
 
+            if (surface == null) {
+                width = initialWidth;
+                height = initialHeight;
+                view.setViewport(new Viewport(0, 0, width, height));
+                view.setDithering(View.Dithering.NONE);
+                swapChain = engine.createSwapChain(width, height, SwapChainFlags.CONFIG_READABLE);
+                resetView();
+                return;
+            }
             displayHelper = new DisplayHelper(surface.getContext());
             uiHelper = new UiHelper(UiHelper.ContextErrorPolicy.DONT_CHECK);
             uiHelper.setRenderCallback(new UiHelper.RendererCallback() {
@@ -313,7 +338,7 @@ final class GlbRenderer implements Choreographer.FrameCallback {
     }
 
     private void postFrame() {
-        if (!destroyed && resumed && !framePosted) {
+        if (choreographer != null && !destroyed && resumed && !framePosted) {
             framePosted = true;
             choreographer.postFrameCallback(this);
         }
@@ -404,13 +429,100 @@ final class GlbRenderer implements Choreographer.FrameCallback {
         }
         scene.addEntities(modelEntities);
         ready = true;
+        if (listener != null) listener.onModelLoaded(animationNames());
+        requestRender();
+    }
+
+    String[] animationNames() {
         String[] names = new String[animationCount];
         for (int i = 0; i < animationCount; i++) {
             String name = animator.getAnimationName(i);
             names[i] = name == null || name.trim().isEmpty() ? "Animation " + (i + 1) : name;
         }
-        listener.onModelLoaded(names);
-        requestRender();
+        return names;
+    }
+
+    private static long remaining(long deadline) throws TimeoutException, InterruptedException {
+        if (Thread.currentThread().isInterrupted()) throw new InterruptedException("Rendu GLB annulé.");
+        long left = deadline - SystemClock.elapsedRealtime();
+        if (left <= 0) throw new TimeoutException("Délai du rendu GLB dépassé.");
+        return left;
+    }
+
+    void loadOffscreen(ByteBuffer data, double yawDegrees, double pitchDegrees, double zoom, long deadline)
+            throws InterruptedException, TimeoutException {
+        if (surface != null) throw new IllegalStateException("Rendu réservé au moteur hors écran.");
+        remaining(deadline);
+        load(data);
+        while (loading) {
+            remaining(deadline);
+            resources.asyncUpdateLoad();
+            engine.flush();
+            if (resources.asyncGetLoadProgress() >= 1.0f) finishLoading();
+            else Thread.sleep(8);
+        }
+        yaw = Math.toRadians(yawDegrees);
+        pitch = Math.toRadians(pitchDegrees);
+        distance = fittedDistance / zoom;
+        updateCamera();
+        animator.updateBoneMatrices();
+    }
+
+    float animationDuration(int index) {
+        if (index < 0 || index >= animationCount) throw new IllegalArgumentException("Animation GLB introuvable.");
+        float duration = animator.getAnimationDuration(index);
+        if (!finite(duration) || duration < 0) throw new IllegalArgumentException("Durée GLB invalide.");
+        return duration;
+    }
+
+    // Read the whole framebuffer, including a reference frame with the model hidden.
+    // No SurfaceView, display vsync, main-thread callback or running Activity is required.
+    int[] offscreenPixels(boolean background, int index, double time, long deadline)
+            throws InterruptedException, TimeoutException {
+        if (surface != null || !ready) throw new IllegalStateException("Moteur hors écran indisponible.");
+        if (background) scene.removeEntities(modelEntities);
+        else if (index >= 0) {
+            animator.applyAnimation(index, (float) time);
+            animator.updateBoneMatrices();
+        }
+        ByteBuffer pixels = ByteBuffer.allocateDirect(width * height * 4);
+        CountDownLatch copied = new CountDownLatch(1);
+        Texture.PixelBufferDescriptor descriptor = new Texture.PixelBufferDescriptor(
+                pixels, Texture.Format.RGBA, Texture.Type.UBYTE, 1, 0, 0, 0,
+                (Executor) Runnable::run, copied::countDown);
+        try {
+            boolean submitted = false;
+            do {
+                remaining(deadline);
+                if (renderer.beginFrame(swapChain, System.nanoTime())) {
+                    try {
+                        renderer.render(view);
+                        if (!submitted) {
+                            renderer.readPixels(0, 0, width, height, descriptor);
+                            submitted = true;
+                        }
+                    } finally {
+                        renderer.endFrame();
+                    }
+                }
+                // Drain asynchronous readbacks even on drivers needing another frame.
+                engine.flushAndWait(TimeUnit.MILLISECONDS.toNanos(Math.min(100, remaining(deadline))));
+            } while (!copied.await(Math.min(12, remaining(deadline)), TimeUnit.MILLISECONDS));
+        } finally {
+            if (background) scene.addEntities(modelEntities);
+        }
+        int[] rgb = new int[width * height];
+        // A failed driver mapping can still release the descriptor and run its
+        // callback. Reject an untouched, zero-filled buffer (including alpha).
+        int received = 0;
+        pixels.rewind();
+        for (int i = 0; i < rgb.length; i++) {
+            rgb[i] = 0xff000000 | ((pixels.get() & 255) << 16)
+                    | ((pixels.get() & 255) << 8) | (pixels.get() & 255);
+            received |= (rgb[i] & 0x00ffffff) | (pixels.get() & 255);
+        }
+        if (received == 0) throw new IllegalStateException("Lecture GPU vide, aperçu GLB non vérifié.");
+        return rgb;
     }
 
     private static String usefulMessage(Throwable error) {
@@ -424,6 +536,10 @@ final class GlbRenderer implements Choreographer.FrameCallback {
         destroyed = true;
         if (engine == null) return;
         if (uiHelper != null) uiHelper.detach();
+        if (swapChain != null) {
+            engine.destroySwapChain(swapChain);
+            swapChain = null;
+        }
         if (displayHelper != null) displayHelper.detach();
         if (resources != null) resources.asyncCancelLoad();
         if (asset != null) {

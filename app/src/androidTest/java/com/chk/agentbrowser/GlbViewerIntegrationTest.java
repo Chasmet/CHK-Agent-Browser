@@ -4,11 +4,14 @@ import android.app.Instrumentation;
 import android.content.Context;
 import android.content.Intent;
 import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.graphics.Color;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.ParcelFileDescriptor;
 import android.os.SystemClock;
+import android.util.Base64;
+import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.PixelCopy;
 import android.view.SurfaceView;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
@@ -43,6 +46,73 @@ public final class GlbViewerIntegrationTest {
     private final Instrumentation instrumentation = InstrumentationRegistry.getInstrumentation();
     private final Context app = instrumentation.getTargetContext();
     private boolean savedSuccessfulFrame;
+
+    @Test public void offscreenAnimationWhileAndroidSettingsKeepsFocus() throws Exception {
+        File file = File.createTempFile("glb-offscreen-", ".glb", app.getCacheDir());
+        String settingsPackage = "";
+        try {
+            write(file, texturedAnimatedGlb());
+            String original = WorkspaceTransfer.hash(file);
+            String opened = shell("am start -W -a android.settings.SETTINGS");
+            assertTrue("Android Settings not launched", opened.contains("Status: ok"));
+            long until = SystemClock.elapsedRealtime() + 5000;
+            do {
+                SystemClock.sleep(100);
+                String foreground = foregroundPackage();
+                if (!foreground.isEmpty() && !app.getPackageName().equals(foreground)
+                        && opened.contains(foreground + "/")) {
+                    settingsPackage = foreground;
+                    break;
+                }
+            } while (SystemClock.elapsedRealtime() < until);
+            assertFalse("Expected Settings in foreground", settingsPackage.isEmpty());
+            JSONObject args = new JSONObject().put("width", 384).put("height", 320)
+                    .put("test_animation", true).put("yaw", 12).put("pitch", 5).put("zoom", 1.1);
+            JSONObject first = GlbOffscreen.render(app, file, args);
+            assertEquals(settingsPackage, foregroundPackage());
+            assertEquals("Translation test", first.getJSONArray("animation_names").getString(0));
+            assertTrue(first.getBoolean("animation_verified"));
+            assertTrue(first.getInt("animation_changed_pixels") > 1000);
+            Pixels left = offscreenProof(first, "offscreen-0");
+            JSONObject second = GlbOffscreen.render(app, file, args.put("test_animation", false).put("time_s", 1));
+            assertEquals(settingsPackage, foregroundPackage());
+            Pixels right = offscreenProof(second, "offscreen-1");
+            assertTrue("Expected translation between t=0 and t=1", right.centerX() > left.centerX() + 20);
+            assertEquals(original, WorkspaceTransfer.hash(file));
+        } finally {
+            file.delete();
+            if (!settingsPackage.isEmpty() && settingsPackage.equals(foregroundPackage())) {
+                shell("input keyevent KEYCODE_BACK");
+            }
+        }
+    }
+
+    private String foregroundPackage() {
+        AccessibilityNodeInfo root = instrumentation.getUiAutomation().getRootInActiveWindow();
+        if (root == null) return "";
+        try { return root.getPackageName() == null ? "" : root.getPackageName().toString(); }
+        finally { root.recycle(); }
+    }
+
+    private Pixels offscreenProof(JSONObject result, String name) throws Exception {
+        assertTrue(result.getBoolean("render_verified"));
+        byte[] jpeg = Base64.decode(result.getString("jpeg_base64"), Base64.NO_WRAP);
+        assertTrue(jpeg.length > 0 && jpeg.length <= 125000);
+        Bitmap decoded = BitmapFactory.decodeByteArray(jpeg, 0, jpeg.length);
+        assertNotNull(decoded);
+        try {
+            assertEquals(384, decoded.getWidth());
+            assertEquals(320, decoded.getHeight());
+            Pixels pixels = new Pixels(decoded);
+            assertTrue("Embedded texture lost", pixels.red > 100 && pixels.green > 100);
+            File dir = new File(app.getCacheDir(), "glb-proof");
+            assertTrue(dir.isDirectory() || dir.mkdirs());
+            write(new File(dir, name + ".jpg"), jpeg);
+            result.remove("jpeg_base64");
+            write(new File(dir, name + ".json"), result.toString(2).getBytes(StandardCharsets.UTF_8));
+            return pixels;
+        } finally { decoded.recycle(); }
+    }
 
     @Test public void contentDetectionAndSharingMimeRecognizeGlb() throws Exception {
         assertEscapedJsonNormalizationPreservesMeaning();
@@ -160,6 +230,7 @@ public final class GlbViewerIntegrationTest {
             viewer = (GlbViewerActivity) instrumentation.startActivitySync(open);
             awaitReady(viewer);
             assertTexture(capturePixels(viewer));
+            assertNativeAgentCapture();
             GlbViewerActivity staticViewer = viewer;
             instrumentation.runOnMainSync(() -> {
                 assertEquals(0, staticViewer.getAnimationCount());
@@ -294,6 +365,42 @@ public final class GlbViewerIntegrationTest {
         } finally {
             frame.recycle();
         }
+    }
+
+    private void assertNativeAgentCapture() throws Exception {
+        AgentClient client = AgentClient.get(app);
+        android.content.SharedPreferences prefs = app.getSharedPreferences("browser_mcp_v1", Context.MODE_PRIVATE);
+        boolean wasPresent = prefs.contains("preview_allowed");
+        boolean previous = client.isPreviewAllowed();
+        JSONObject request = new JSONObject().put("target", "native").put("capture", true);
+        CountDownLatch completed = new CountDownLatch(1);
+        AtomicReference<String> response = new AtomicReference<>();
+        AtomicBoolean success = new AtomicBoolean();
+        try {
+            client.setPreviewAllowed(true);
+            instrumentation.runOnMainSync(() -> AgentVision.execute(app, null, request, (ok, data) -> {
+                success.set(ok);
+                response.set(data);
+                completed.countDown();
+            }));
+            assertTrue("AgentVision timed out", completed.await(10, TimeUnit.SECONDS));
+        } finally {
+            if (wasPresent) client.setPreviewAllowed(previous);
+            else prefs.edit().remove("preview_allowed").apply();
+        }
+        assertTrue(success.get() ? "" : response.get(), success.get());
+        JSONObject info = new JSONObject(response.get());
+        assertEquals("glb_surface_pixelcopy", info.getString("capture_source"));
+        assertTrue(info.getBoolean("render_verified"));
+        byte[] jpeg = Base64.decode(info.getString("jpeg_base64"), Base64.NO_WRAP);
+        Bitmap captured = BitmapFactory.decodeByteArray(jpeg, 0, jpeg.length);
+        assertNotNull("Native preview is not a readable JPEG", captured);
+        try {
+            Pixels pixels = new Pixels(captured);
+            assertTexture(pixels);
+            assertTrue("The captured surface must contain the textured model, not just controls.",
+                    pixels.red > pixels.samples / 100 && pixels.green > pixels.samples / 100);
+        } finally { captured.recycle(); }
     }
 
     private static void assertTexture(Pixels pixels) {

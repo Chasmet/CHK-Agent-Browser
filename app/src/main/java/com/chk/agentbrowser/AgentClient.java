@@ -34,7 +34,8 @@ public final class AgentClient {
     private final ExecutorService io = Executors.newSingleThreadExecutor();
     private volatile boolean running;
     private volatile boolean inFlight;
-    private Activity screen;
+    private volatile Activity screen;
+    boolean browserAttached(){return screen!=null;}
     private CommandHandler handler;
     private CommandHandler backgroundHandler;
     // Keep ownership of the Android tabs independently of foreground focus.
@@ -59,7 +60,7 @@ public final class AgentClient {
     private volatile long lastCommandDurationMs = -1L;
     private volatile int successfulRequests;
     private volatile int failedRequests;
-    private long lastReconnectRequest;
+    private final SessionPowerPolicy.ResumeSignal resume = new SessionPowerPolicy.ResumeSignal();
     private final Runnable tick = this::poll;
     private final Runnable expiry = () -> finishPending(false, "Commande expirée. Vérifie la connexion et le mode autonome.");
 
@@ -168,6 +169,7 @@ public final class AgentClient {
         DirectMcpServer.secret(app);
         running = false;
         generation++;
+        resume.clear();
         ui.removeCallbacks(tick);
         ui.removeCallbacks(expiry);
         pending = null;
@@ -232,15 +234,16 @@ public final class AgentClient {
             ((SystemClock.elapsedRealtime()-lastContact)/1000) + " s";
     }
     public void reconnect(){
-        if(isDirectMode()) return;
+        final int session=generation;
         ui.post(()->{
-            if(isDirectMode())return;
-            if(!running||!isEnabled())return;
-            long now=SystemClock.elapsedRealtime();
-            if(now-lastReconnectRequest<1200L)return;
-            lastReconnectRequest=now;
-            ui.removeCallbacks(tick);ui.post(tick);
+            if(session!=generation || isDirectMode() || !running || !isEnabled())return;
+            resume.request();
+            if (!inFlight) schedulePoll(1200L);
         });
+    }
+    private void schedulePoll(long delay){
+        ui.removeCallbacks(tick);
+        ui.postDelayed(tick,resume.nextDelay(SystemClock.elapsedRealtime(),delay));
     }
     void browserInterrupted(){
         if(pending!=null&&!WorkspaceCommands.handles(pending.optString("action",""))&&!KeyboardCommands.nativeTarget(pending)&&!DesktopCommands.nativeTarget(pending))
@@ -327,6 +330,7 @@ public final class AgentClient {
         settings.edit().putBoolean("enabled", false).apply();
         ui.post(this::closeRetainedBrowserIfIdle);
         running = false;generation++;lastContact=0;
+        resume.clear();
         ui.removeCallbacks(tick);
         finishPending(false, "MCP désactivé par le propriétaire.");
     }
@@ -334,6 +338,7 @@ public final class AgentClient {
     public void startServiceMode(IncomingListener listener) {
         if(isDirectMode()) {
             running = false;
+            resume.clear();
             ui.removeCallbacks(tick);
             incoming = null;
             return;
@@ -347,6 +352,7 @@ public final class AgentClient {
     }
     public void stopServiceMode() {
         running = false;generation++;lastContact=0;
+        resume.clear();
         ui.removeCallbacks(tick);
         incoming = null;
         finishPending(false, "Service MCP arrêté.");
@@ -355,11 +361,13 @@ public final class AgentClient {
     public void attach(Activity activity, CommandHandler h) {
         screen = activity; handler = h;
         local2Screen = activity; local2Handler = h;
+        AgentService.browserChanged(true);
         deliverPending();
     }
     public void detach(Activity activity) {
         if(screen == activity) {
             screen = null; handler = null;
+            AgentService.browserChanged(false);
             // An executing command retains ownership until its callback/timeout.
             deliverPending();
         }
@@ -635,6 +643,7 @@ public final class AgentClient {
     private void poll() {
         if(isDirectMode() || !running || !isEnabled()) return;
         if(inFlight) { ui.removeCallbacks(tick);ui.postDelayed(tick, 1200L); return; }
+        resume.dispatched(SystemClock.elapsedRealtime());
         inFlight = true;
         final int requestGeneration=generation;
         final boolean mustHeartbeat = pending != null;
@@ -689,7 +698,7 @@ public final class AgentClient {
                     String id=command.optString("id");
                     if(id.equals(settings.getString("last_result_id",""))) {
                         settings.edit().putString("result_outbox",settings.getString("last_result","" )).commit();
-                        ui.postDelayed(tick,200L);return;
+                        schedulePoll(200L);return;
                     }
                     pending = command; receivedAt = SystemClock.elapsedRealtime(); presenting = false;
                     AgentLog.add(app,"commande","reçue : "+command.optString("action","commande"));
@@ -699,9 +708,8 @@ public final class AgentClient {
                     if(incoming != null && !isAutonomous()) incoming.waitingForApproval(command.optString("action","Action"));
                     deliverPending();
                 }
-                ui.removeCallbacks(tick);
                 boolean responsive=screen!=null||(isAutonomous()&&!isEcoMode()&&AgentService.recentCommand());
-                ui.postDelayed(tick, RelayPolicy.pollDelay(networkErrors,pending!=null,responsive));
+                schedulePoll(RelayPolicy.pollDelay(networkErrors,pending!=null,responsive));
             });
         });
     }

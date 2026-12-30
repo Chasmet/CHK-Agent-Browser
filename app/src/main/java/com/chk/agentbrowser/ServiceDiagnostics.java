@@ -46,6 +46,9 @@ final class ServiceDiagnostics {
             +" · verrou processeur "+(state.optBoolean("cpu_lock_held")?"actif":"inactif")
             +"\nRestriction arrière-plan Android : "+(!state.has("background_restricted")?"inconnue":state.optBoolean("background_restricted")?"oui":"non")
             +"\nCommandes reçues écran éteint durant la session : "+state.optInt("screen_off_commands")
+            +"\nCommandes reçues sans navigateur actif : "+state.optInt("browser_detached_commands")
+            +"\nDemandes de reconnexion automatique : "+state.optInt("recovery_requests")
+            +(state.optInt("recovery_requests")==0?"":" · dernière demande liée à "+state.optString("last_recovery_reason"))
             +"\nDurée de cette session service : "+(state.optLong("uptime_ms")/1000)+" s"
             +"\nDernière fin de service : "+state.optString("last_stop")
             +"\nDernier refus de démarrage : "+state.optString("start_error")

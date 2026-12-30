@@ -47,6 +47,7 @@ final class FileOpenRequests {
         if(id==null)return;Pending request=pending.remove(id);
         if(request!=null&&request.callback.isActive())try{
             request.callback.finish(true,new JSONObject().put("opened",true).put("visible",true)
+                .put("offscreen",false).put("render_verified",false).put("verification","viewer_focused")
                 .put("path",path).put("viewer",viewer).toString());
         }catch(Exception error){request.callback.finish(false,error.getMessage());}
     }

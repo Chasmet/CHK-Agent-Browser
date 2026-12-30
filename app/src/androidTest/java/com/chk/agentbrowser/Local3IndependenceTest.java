@@ -88,6 +88,16 @@ public final class Local3IndependenceTest {
         assertEquals(Boolean.TRUE,found.get("workflow_status"));
         assertEquals(Boolean.FALSE,found.get("workflow_run"));
         assertEquals(Boolean.TRUE,found.get("files_transfer_read"));
+        assertEquals(Boolean.TRUE,found.get("files_render"));
+        assertEquals(Boolean.TRUE,found.get("files_inspect"));
+        org.json.JSONArray older=Local3Client.previousCapabilities();
+        assertEquals(caps.length()-2,older.length());
+        for(int i=0;i<older.length();i++){
+            org.json.JSONObject c=older.getJSONObject(i);
+            assertNotEquals("files_render",c.getString("name"));
+            assertNotEquals("files_inspect",c.getString("name"));
+            assertEquals(found.get(c.getString("name")),Boolean.valueOf(c.getBoolean("readOnly")));
+        }
         assertEquals(Boolean.TRUE,found.get("browser_capture"));
         assertEquals(Boolean.TRUE,found.get("browser_inspect"));
         assertEquals(Boolean.TRUE,found.get("local3_status"));

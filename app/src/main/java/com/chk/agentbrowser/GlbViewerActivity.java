@@ -25,6 +25,8 @@ public final class GlbViewerActivity extends Activity {
     private final ExecutorService inputWorker = Executors.newSingleThreadExecutor();
     private volatile boolean closed;
     private boolean resumed, modelReady;
+    private int surfaceGeneration;
+    int surfaceGeneration() { return surfaceGeneration; }
     private String path, requestId, loadError;
     private GlbRenderer renderer;
     private GlbDocument document;
@@ -44,6 +46,13 @@ public final class GlbViewerActivity extends Activity {
         animations = findViewById(R.id.glb_animation);
         findViewById(R.id.glb_back).setOnClickListener(v -> finish());
         SurfaceView surface = findViewById(R.id.glb_surface);
+        surface.getHolder().addCallback(new android.view.SurfaceHolder.Callback() {
+            @Override public void surfaceCreated(android.view.SurfaceHolder holder) { surfaceGeneration++; }
+            @Override public void surfaceDestroyed(android.view.SurfaceHolder holder) { surfaceGeneration++; }
+            @Override public void surfaceChanged(android.view.SurfaceHolder holder, int format, int width, int height) {
+                surfaceGeneration++;
+            }
+        });
         path = getIntent().getStringExtra("path");
         requestId = getIntent().getStringExtra("request_id");
         FileOpenRequests.beginModel(requestId);

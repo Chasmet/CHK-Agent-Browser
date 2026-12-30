@@ -79,35 +79,44 @@ final class GlbDocument implements AutoCloseable {
                 }
                 file = temporary;
             }
-            if (!file.isFile()) throw new IOException("Le fichier GLB est introuvable.");
-            long length = file.length();
-            if (length > MAX_BYTES) throw tooLarge();
-            if (length < 20) throw new IOException("Fichier GLB vide ou incomplet.");
-            checkInterrupted();
-            ByteBuffer data;
-            try (FileInputStream input = new FileInputStream(file)) {
-                data = input.getChannel().map(FileChannel.MapMode.READ_ONLY, 0, length);
-            }
-            byte[] normalizedJson = validate(data, length);
-            if (normalizedJson != null) {
-                // cgltf 1.75 preserves JSON slash escapes in strings, including image MIME types.
-                // Repair only the native input copy; keep the original file and all GLB offsets.
-                ByteBuffer normalized = ByteBuffer.allocateDirect((int) length);
-                ByteBuffer source = data.duplicate();
-                source.position(0);
-                source.limit((int) length);
-                normalized.put(source);
-                normalized.position(20); // GLB header (12) plus first chunk header (8).
-                normalized.put(normalizedJson);
-                data = normalized;
-            }
-            data.position(0);
-            if (name == null || name.trim().isEmpty()) name = "Modèle GLB";
-            return new GlbDocument(name, length, data, temporary);
+            return map(file, name, temporary);
         } catch (IOException | JSONException | RuntimeException | OutOfMemoryError error) {
             if (temporary != null) temporary.delete();
             throw error;
         }
+    }
+
+    /** The caller resolves the file through the app's authorized workspace first. */
+    static GlbDocument readLocal(File file) throws IOException, JSONException {
+        return map(file, file.getName(), null);
+    }
+
+    private static GlbDocument map(File file, String name, File temporary) throws IOException, JSONException {
+        if (!file.isFile()) throw new IOException("Le fichier GLB est introuvable.");
+        long length = file.length();
+        if (length > MAX_BYTES) throw tooLarge();
+        if (length < 20) throw new IOException("Fichier GLB vide ou incomplet.");
+        checkInterrupted();
+        ByteBuffer data;
+        try (FileInputStream input = new FileInputStream(file)) {
+            data = input.getChannel().map(FileChannel.MapMode.READ_ONLY, 0, length);
+        }
+        byte[] normalizedJson = validate(data, length);
+        if (normalizedJson != null) {
+            // cgltf 1.75 preserves JSON slash escapes in strings, including image MIME types.
+            // Repair only the native input copy; keep the original file and all GLB offsets.
+            ByteBuffer normalized = ByteBuffer.allocateDirect((int) length);
+            ByteBuffer source = data.duplicate();
+            source.position(0);
+            source.limit((int) length);
+            normalized.put(source);
+            normalized.position(20); // GLB header (12) plus first chunk header (8).
+            normalized.put(normalizedJson);
+            data = normalized;
+        }
+        data.position(0);
+        if (name == null || name.trim().isEmpty()) name = "Modèle GLB";
+        return new GlbDocument(name, length, data, temporary);
     }
 
     private static byte[] validate(ByteBuffer bytes, long length) throws IOException, JSONException {
@@ -117,7 +126,7 @@ final class GlbDocument implements AutoCloseable {
         if ((data.getInt(8) & 0xffffffffL) != length) throw new IOException("Le fichier GLB est tronqué ou sa taille est incorrecte.");
         int position = 12;
         int chunks = 0;
-        int binaryChunks = 0;
+        long binaryLength = -1;
         JSONObject document = null;
         byte[] json = null;
         while (position < length) {
@@ -140,7 +149,10 @@ final class GlbDocument implements AutoCloseable {
             } else if (type == 0x4e4f534a) {
                 throw new IOException("Le GLB contient plusieurs descriptions JSON.");
             }
-            if (type == 0x004e4942 && ++binaryChunks > 1) throw new IOException("Le GLB contient plusieurs blocs binaires.");
+            if (type == 0x004e4942) {
+                if (binaryLength >= 0) throw new IOException("Le GLB contient plusieurs blocs binaires.");
+                binaryLength = chunkLength;
+            }
             position = (int) end;
             chunks++;
         }
@@ -151,6 +163,7 @@ final class GlbDocument implements AutoCloseable {
         }
         checkEmbedded(document.optJSONArray("buffers"));
         checkEmbedded(document.optJSONArray("images"));
+        checkBufferRanges(document, binaryLength);
         return normalizeEscapedSlashes(json) ? json : null;
     }
 
@@ -188,6 +201,32 @@ final class GlbDocument implements AutoCloseable {
             String uri = item.optString("uri", "");
             if (!uri.isEmpty() && !uri.startsWith("data:")) {
                 throw new IOException("Ce GLB dépend de fichiers externes. Exporte un GLB avec textures intégrées.");
+            }
+        }
+    }
+
+    private static void checkBufferRanges(JSONObject model, long binaryLength) throws IOException, JSONException {
+        JSONArray buffers = model.optJSONArray("buffers");
+        JSONArray views = model.optJSONArray("bufferViews");
+        if (buffers != null) {
+            for (int i = 0; i < buffers.length(); i++) {
+                JSONObject buffer = buffers.getJSONObject(i);
+                long length = buffer.getLong("byteLength");
+                if (length <= 0 || length > MAX_BYTES || (!buffer.has("uri")
+                        && (i != 0 || length > binaryLength || binaryLength - length > 3))) {
+                    throw new IOException("Taille du tampon GLB incohérente.");
+                }
+            }
+        }
+        if (views == null) return;
+        for (int i = 0; i < views.length(); i++) {
+            JSONObject view = views.getJSONObject(i);
+            int index = view.getInt("buffer");
+            long offset = view.optLong("byteOffset", 0);
+            long length = view.getLong("byteLength");
+            if (buffers == null || index < 0 || index >= buffers.length() || offset < 0 || length <= 0
+                    || offset > buffers.getJSONObject(index).getLong("byteLength") - length) {
+                throw new IOException("Plage binaire du GLB hors limites.");
             }
         }
     }

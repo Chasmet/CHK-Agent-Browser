@@ -1,3 +1,11 @@
+# Aperçus autonomes et reprise en arrière-plan
+
+- Depuis les outils MCP autorisés, CHK peut lire les fichiers de son espace privé sans ouvrir de fenêtre ni interrompre l’application utilisée.
+- Pour un modèle GLB intégré, on peut choisir la rotation, le zoom, l’animation et l’instant à vérifier. Le lecteur visible utilise PixelCopy sur sa surface 3D. Le rendu hors écran s’appuie sur un moteur Filament séparé.
+- Les images, pages PDF, images vidéo, formes d’onde audio et extraits de documents disposent d’aperçus adaptés à leur contenu. Les vérifications distinguent ouverture, décodage, pixels, mouvement et intégrité.
+- La reconnexion tient compte du retour du réseau et de la sortie de veille. Les restrictions Android, le partage des aperçus et les droits des dossiers restent appliqués.
+- [Commandes et limites des aperçus](https://github.com/Chasmet/CHK-Agent-Browser/blob/main/docs/APERCUS_MCP.md)
+
 # Web · formulaires et programmation vidéo
 
 - CHK distingue les indicateurs de chargement invisibles ou hors écran des véritables obstacles. Il vérifie la zone du bouton avant le clic.
