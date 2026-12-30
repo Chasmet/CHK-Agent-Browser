@@ -53,6 +53,7 @@ public class MainActivity extends Activity {
     private String activeSpace="browser";
     private boolean focusMode;
     private BrowserTransfers transfers;
+    private final BackgroundBrowser.McpDownloads downloads=new BackgroundBrowser.McpDownloads();
     private boolean bottomNavCollapsed;
     private boolean explicitPageOnResume;
     private boolean resumed;
@@ -235,6 +236,7 @@ public class MainActivity extends Activity {
                 return local==null?super.shouldInterceptRequest(view,request):local;
             }
             @Override public boolean shouldOverrideUrlLoading(WebView v,WebResourceRequest request){
+                if(!resumed)return !BrowserPolicy.publicUrl(request.getUrl().toString());
                 if(BrowserPolicy.onionUrl(request.getUrl().toString())){toast(".onion nécessite Tor Browser et une connexion Tor vérifiée");return true;}
                 String scheme=request.getUrl().getScheme();
                 if("https".equalsIgnoreCase(scheme)||"http".equalsIgnoreCase(scheme))return false;
@@ -243,6 +245,7 @@ public class MainActivity extends Activity {
             }
             @SuppressWarnings("deprecation")
             @Override public boolean shouldOverrideUrlLoading(WebView v,String url){
+                if(!resumed)return !BrowserPolicy.publicUrl(url);
                 if(BrowserPolicy.webUrl(url))return false;
                 toast("Lien non autorisé");return true;
             }
@@ -283,18 +286,27 @@ public class MainActivity extends Activity {
         });
         web.setOnLongClickListener(v->{WebView.HitTestResult hit=web.getHitTestResult();if(hit==null||hit.getExtra()==null||!(hit.getType()==WebView.HitTestResult.SRC_ANCHOR_TYPE||hit.getType()==WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE))return false;String link=hit.getExtra();if(!BrowserPolicy.webUrl(link))return false;new AgentDialog.Builder(this).setTitle("Lien").setMessage(link).setItems(new String[]{"Ouvrir dans un nouvel onglet","Copier le lien","Partager"},(d,i)->{if(i==0)newTab(link);else if(i==1){((ClipboardManager)getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("Lien",link));toast("Lien copié");}else startActivity(Intent.createChooser(new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT,link),"Partager le lien"));}).show();return true;});
         web.setWebChromeClient(new WebChromeClient(){
-            @Override public void onPermissionRequest(android.webkit.PermissionRequest request){BrowserPermissions.media(MainActivity.this,web,request);}
-            @Override public void onGeolocationPermissionsShowPrompt(String origin,android.webkit.GeolocationPermissions.Callback callback){BrowserPermissions.location(MainActivity.this,origin,callback);}
+            @Override public void onPermissionRequest(android.webkit.PermissionRequest request){
+                if(!resumed){request.deny();return;}
+                BrowserPermissions.media(MainActivity.this,web,request);
+            }
+            @Override public void onGeolocationPermissionsShowPrompt(String origin,android.webkit.GeolocationPermissions.Callback callback){
+                if(!resumed){callback.invoke(origin,false,false);return;}
+                BrowserPermissions.location(MainActivity.this,origin,callback);
+            }
 
             @Override public boolean onJsAlert(WebView web,String url,String message,android.webkit.JsResult result){
+                if(!resumed){result.cancel();return true;}
                 new AgentDialog.Builder(MainActivity.this).setTitle("Message du site").setMessage(message)
                     .setPositiveButton("OK",(d,w)->result.confirm()).setOnCancelListener(d->result.cancel()).show();return true;
             }
             @Override public boolean onJsConfirm(WebView web,String url,String message,android.webkit.JsResult result){
+                if(!resumed){result.cancel();return true;}
                 new AgentDialog.Builder(MainActivity.this).setTitle("Confirmation du site").setMessage(message)
                     .setPositiveButton("Confirmer",(d,w)->result.confirm()).setNegativeButton("Annuler",(d,w)->result.cancel()).setOnCancelListener(d->result.cancel()).show();return true;
             }
             @Override public boolean onJsPrompt(WebView web,String url,String message,String value,android.webkit.JsPromptResult result){
+                if(!resumed){result.cancel();return true;}
                 EditText input=new EditText(MainActivity.this);input.setText(value);input.setHint(message);
                 new AgentDialog.Builder(MainActivity.this).setTitle("Saisie du site").setMessage(message).setView(input)
                     .setPositiveButton("Confirmer",(d,w)->result.confirm(input.getText().toString())).setNegativeButton("Annuler",(d,w)->result.cancel()).setOnCancelListener(d->result.cancel()).show();return true;
@@ -320,6 +332,7 @@ public class MainActivity extends Activity {
             @Override public boolean onShowFileChooser(WebView v,ValueCallback<Uri[]> callback,FileChooserParams params){
                 if(BrowserNativeUploader.offer(v,callback,params))return true;
                 if(deliverPendingUpload(v,callback))return true;
+                if(!resumed)return false;
                 final ValueCallback<Uri[]> tracked=BrowserUploadTracker.picker(v,callback);
                 cancelMediaChooser();
                 if(fileCallback!=null)fileCallback.onReceiveValue(null);
@@ -341,6 +354,7 @@ public class MainActivity extends Activity {
             }
         });
         web.setDownloadListener((url,userAgent,contentDisposition,mimeType,length)->{
+            if(downloads.accept(web,url,mimeType))return;
             if(!BrowserPolicy.webUrl(url)){toast("Adresse de téléchargement HTTP ou HTTPS requise");return;}
             transfers.confirm(url,userAgent,contentDisposition,mimeType,length);
         });
@@ -392,6 +406,7 @@ public class MainActivity extends Activity {
         current=web;
         if(web.getParent() instanceof ViewGroup)((ViewGroup)web.getParent()).removeView(web);
         container.addView(web,new FrameLayout.LayoutParams(-1,-1));
+        if(!resumed&&agentClient.isAutonomous())AgentVision.ensureMeasured(web);
         container.post(()->{if(current==web)BrowserViewport.apply(this,web,web.getUrl()==null?BrowserWebState.url(web):web.getUrl());});
         String page=web.getUrl()==null?BrowserWebState.url(web):web.getUrl();
         address.setText(page);
@@ -457,17 +472,17 @@ public class MainActivity extends Activity {
         if(workspace!=null&&!activeSpace.equals("browser"))workspace.refresh();
         if(agentClient!=null){
             AgentService.ensureRunning(this);
-            // Do not overwrite the user's visible tab with the autonomous engine's URL.
-            // A separate, explicit "Reprendre la page MCP" action is available in the menu.
+            // Foreground and autonomous sessions share these tabs. The fallback
+            // engine's URL is opened only through the dedicated menu item.
             agentClient.attach(this,new AgentClient.CommandHandler(){
                 @Override public String pageUrl(){return current==null||current.getUrl()==null?"":current.getUrl();}
                 @Override public String pageTitle(){return current==null||current.getTitle()==null?"":current.getTitle();}
-                @Override public String sessionSource(){return "visible";}
+                @Override public String sessionSource(){return browserVisible()?"visible":"shared_android";}
                 @Override public boolean visible(){return browserVisible();}
                 @Override public java.util.List<WebView> browserTabs(){return new java.util.ArrayList<>(tabs);}
                 @Override public WebView selectedWebView(){return current;}
                 @Override public void workspaceChanged(){
-                    if(workspace!=null&&!"browser".equals(activeSpace))workspace.refresh();
+                    if(resumed&&workspace!=null&&!"browser".equals(activeSpace))workspace.refresh();
                 }
                 @Override public void onCommand(JSONObject command,AgentClient.ResultCallback callback){
                     confirmAgentCommand(command,callback);
@@ -487,6 +502,16 @@ public class MainActivity extends Activity {
     }
     private boolean browserVisible(){
         return resumed&&hasWindowFocus()&&"browser".equals(activeSpace)&&current!=null&&current.isShown();
+    }
+    private void prepareWebCommand(){
+        // A stopped Activity may not receive another layout pass until resume.
+        // Keep the user's Files/Notes screen intact while the agent uses the tab.
+        if(!resumed){
+            if(current!=null)AgentVision.ensureMeasured(current);
+            return;
+        }
+        showSpace("browser");
+        if(home!=null)home.revealWeb();
     }
     private void verifyNavigation(WebView target,String requested,long before,int timeout,AgentClient.ResultCallback cb){
         final long deadline=android.os.SystemClock.elapsedRealtime()+Math.min(25000,Math.max(1000,timeout));
@@ -552,8 +577,11 @@ public class MainActivity extends Activity {
         transferHandler.post(check);
     }
     private void confirmAgentCommand(JSONObject command,AgentClient.ResultCallback callback){
-        if(isFinishing()||current==null){
+        if(isFinishing()||isDestroyed()||current==null){
             callback.finish(false,"Navigateur indisponible.");return;
+        }
+        if(!resumed&&!agentClient.isAutonomous()){
+            callback.finish(false,"Ouvre CHK pour autoriser cette action.");return;
         }
         String action=command.optString("action","");
         JSONObject args=command.optJSONObject("args");
@@ -623,6 +651,7 @@ public class MainActivity extends Activity {
     }
     private void runAgentCommand(String action,JSONObject args,AgentClient.ResultCallback originalCallback){
         if(!originalCallback.isActive())return;
+        if(!agentClient.isAutonomous())AgentService.commandStarted();
         final AgentClient.ResultCallback callback=new AgentClient.ResultCallback(){
             public boolean isActive(){return originalCallback.isActive()&&!isFinishing()&&!isDestroyed();}
             public boolean isLocal2(){return originalCallback.isLocal2();}
@@ -649,12 +678,12 @@ public class MainActivity extends Activity {
                     }
                 });return;
             }
-            if(args.optString("tool").equals("browser")||args.optString("target","native").equals("web")){showSpace("browser");if(home!=null)home.revealWeb();}
+            if(args.optString("tool").equals("browser")||args.optString("target","native").equals("web"))prepareWebCommand();
             DesktopCommands.execute(this,current,action,args,callback);return;
         }
         if(KeyboardCommands.handles(action,args)){
             boolean nativeTarget;try{String target=KeyboardCommands.parameters(action,args).optString("target","web");nativeTarget=target.equals("native")||(target.equals("auto")&&NativeKeyboard.prefersNative());}catch(Exception e){callback.finish(false,e.getMessage());return;}
-            if(!nativeTarget){showSpace("browser");if(home!=null)home.revealWeb();showAgentAction("keyboard");}
+            if(!nativeTarget){prepareWebCommand();if(resumed)showAgentAction("keyboard");}
             KeyboardCommands.run(this,current,action,args,callback);return;
         }
         if(WorkspaceCommands.handles(action)){
@@ -664,6 +693,7 @@ public class MainActivity extends Activity {
             });return;
         }
         if("publication_handoff".equals(action)) {
+            if(!resumed){callback.finish(false,"Ouvre CHK pour lancer le partage Android.");return;}
             // Native social app handoff; no WebView file input is involved.
             // The callback only proves Android opened the official app or chooser.
             try {
@@ -679,9 +709,8 @@ public class MainActivity extends Activity {
             }
             return;
         }
-        showSpace("browser");
-        if(home!=null)home.revealWeb();
-        showAgentAction(action);
+        prepareWebCommand();
+        if(resumed)showAgentAction(action);
         if(current==null){callback.finish(false,"Aucun onglet.");return;}
         if(PublicationJobs.ACTION_SUBMIT.equals(action)){
             PublicationBrowserCommands.submit(this,current,args,transferHandler,callback);
@@ -705,9 +734,7 @@ public class MainActivity extends Activity {
                     callback.finish(true,list.toString());return;
                 }
                 case "resume_visible_page":{
-                    // The current Android Activity already owns the visible page.
-                    // The background engine can explicitly recreate its URL after pause.
-                    callback.finish(false,"Reprise non exécutée : la page est encore visible. Passe CHK en arrière-plan puis relance la reprise MCP.");return;
+                    callback.finish(true,"L’onglet Android est déjà partagé. Aucun rechargement effectué.");return;
                 }
                 case "new_tab":case "open_tab":{
                     String url=args.optString("url",HOME);
@@ -754,7 +781,8 @@ public class MainActivity extends Activity {
                             out.put("scrollables",details.optJSONArray("scrollables"));
                             out.put("media",details.optJSONArray("media"));
                             out.put("document_url",details.optString("document_url"));
-                            out.put("session_source","visible");
+                            out.put("session_source",browserVisible()?"visible":"shared_android");
+                            out.put("tab_id",BrowserTabIds.id(web));
                             out.put("visible",browserVisible());
                             out.put("page_loaded",BrowserWebState.loaded(web));
                             out.put("visibility",details.optString("visibility"));
@@ -866,7 +894,7 @@ public class MainActivity extends Activity {
                     startMcpUpload(current,args,callback);return;
                 }
                 case "download_file":{
-                    startMcpDownload(current,args,callback);return;
+                    downloads.start(current,args,callback,!resumed&&!callback.isLocal2()&&!callback.isLocal3());return;
                 }
                 default:callback.finish(false,"Action inconnue");
             }
@@ -894,30 +922,6 @@ public class MainActivity extends Activity {
     }
     private void startMcpUpload(WebView web,JSONObject args,AgentClient.ResultCallback callback){
         BrowserAutomation.upload(this,web,args,callback);
-    }
-    private void startMcpDownload(WebView web,JSONObject args,AgentClient.ResultCallback callback){
-        String expected=args.optString("expected_host","");
-        String host=web.getUrl()==null?null:Uri.parse(web.getUrl()).getHost();
-        if(host==null||(!expected.isEmpty()&&!expected.equalsIgnoreCase(host))){
-            callback.finish(false,"Destination de téléchargement différente de celle autorisée.");return;
-        }
-        String direct=args.optString("url","");
-        if(!direct.isEmpty()){downloadResolved(web,direct,args.optString("mime_type",""),args,callback);return;}
-        String selector=args.optString("selector","");
-        if(selector.isEmpty()){callback.finish(false,"URL ou sélecteur de téléchargement requis.");return;}
-        web.evaluateJavascript(BrowserScripts.linkUrl(JSONObject.quote(selector)),raw->{
-            String url=fromJavascript(raw);
-            if(url==null||url.isEmpty()){callback.finish(false,"Lien de téléchargement introuvable.");return;}
-            downloadResolved(web,url,args.optString("mime_type",""),args,callback);
-        });
-    }
-    private void downloadResolved(WebView web,String url,String mime,AgentClient.ResultCallback callback){
-        downloadResolved(web,url,mime,new JSONObject(),callback);
-    }
-    private void downloadResolved(WebView web,String url,String mime,JSONObject options,AgentClient.ResultCallback callback){
-        if(!callback.isActive()||!BrowserWebState.alive(web))return;
-        if(!BrowserPolicy.webUrl(url)){callback.finish(false,"Adresse de téléchargement HTTP ou HTTPS requise.");return;}
-        BrowserDownloads.start(this,url,web.getSettings().getUserAgentString(),mime,options,callback);
     }
     private void waitForElement(WebView web,String selector,int timeout,AgentClient.ResultCallback callback){
         if(selector.isEmpty()||selector.length()>=350){callback.finish(false,"Sélecteur invalide.");return;}
@@ -1060,7 +1064,7 @@ public class MainActivity extends Activity {
             store.hasFavorite(current==null?"":current.getUrl())?"Retirer le favori":"Ajouter aux favoris",
             "Favoris et historique","Rechercher dans la page","Partager le lien",
             "Enregistrer dans Notes","Lire / copier le texte","Taille du texte",
-            "Mode lecture plein écran","Reprendre la page MCP","Réglages","Compatibilité du site","Ouvrir dans le navigateur externe","Mode Mobile / Ordinateur"},(d,i)->{
+            "Mode lecture plein écran","Ouvrir la page de secours MCP","Réglages","Compatibilité du site","Ouvrir dans le navigateur externe","Mode Mobile / Ordinateur"},(d,i)->{
             switch(i-1){
                 case -1:transfers.open();break;
                 case 0:newTab(HOME);break;
@@ -1162,6 +1166,7 @@ public class MainActivity extends Activity {
         if(current!=null&&current.canGoBack()){beginNavigation(current);current.goBack();}else super.onBackPressed();
     }
     @Override protected void onDestroy(){
+        downloads.cancel("Fenêtre fermée avant la confirmation du téléchargement.");
         if(transfers!=null)transfers.destroy();
         for(Runnable cancel:new ArrayList<>(navigationCancels.values()))cancel.run();navigationCancels.clear();
         boolean retained=agentClient!=null&&agentClient.retainBrowser(this,tabs,current);

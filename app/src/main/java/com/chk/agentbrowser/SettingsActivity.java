@@ -9,6 +9,7 @@ import android.content.pm.PackageManager;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.PowerManager;
+import org.json.JSONObject;
 import android.os.Handler;
 import android.net.Uri;
 import android.view.View;
@@ -132,6 +133,7 @@ public final class SettingsActivity extends Activity {
         eco.setOnCheckedChangeListener((button, on) -> {
             agent.setEcoMode(on);
             AgentService.refresh(this);
+            showBattery();
         });
         Switch autoUpdate = findViewById(R.id.auto_update);
         android.content.SharedPreferences monitor = getSharedPreferences("update_monitor", MODE_PRIVATE);
@@ -257,6 +259,7 @@ public final class SettingsActivity extends Activity {
 
     private void showMcp() {
         channels.refresh();
+        showBattery();
         boolean missing = Build.VERSION.SDK_INT >= 33 &&
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED;
         boolean any = agent.isEnabled() || Local2Client.get(this).enabled() || Local3Client.get(this).enabled();
@@ -265,11 +268,24 @@ public final class SettingsActivity extends Activity {
 
     private void showBattery() {
         TextView battery = findViewById(R.id.battery_status);
-        PowerManager power = (PowerManager) getSystemService(POWER_SERVICE);
-        boolean exempt = power != null && power.isIgnoringBatteryOptimizations(getPackageName());
-        battery.setTextColor(getColor(exempt ? R.color.settings_mint : R.color.settings_amber));
-        battery.setText(exempt ? "Optimisation Android désactivée pour CHK"
-            : "Restriction active · Android peut couper la connexion en veille.");
+        JSONObject state = AgentService.state(this);
+        boolean restricted = state.optBoolean("background_restricted");
+        boolean exempt = state.optBoolean("battery_exempt");
+        boolean running = state.optBoolean("foreground");
+        String service = !running ? "Service MCP arrêté" : !agent.isAutonomous()
+            ? "Mode manuel · les commandes demandent ton accord"
+            : agent.isEcoMode() ? "Veille économique · réponse parfois différée"
+            : "Mode autonome · priorité à la réactivité";
+        String system = restricted ? "Android limite CHK en arrière-plan. Vérifie la batterie de l’application."
+            : !exempt ? "Android peut suspendre le réseau en veille. Ouvre les réglages de batterie pour autoriser CHK."
+            : state.optBoolean("power_save") ? "Économiseur de batterie du téléphone actif"
+            : "Optimisation de batterie désactivée pour CHK";
+        battery.setTextColor(getColor(running && !restricted && exempt && !state.optBoolean("power_save")
+            ? R.color.settings_mint : R.color.settings_amber));
+        String label = service + "\n" + system;
+        if (running) label += "\nCommandes reçues écran éteint depuis le démarrage du service · "
+            + state.optInt("screen_off_commands");
+        if (!label.contentEquals(battery.getText())) battery.setText(label);
     }
 
     private void requestNotificationsIfNeeded() {
@@ -375,7 +391,6 @@ public final class SettingsActivity extends Activity {
     }
     @Override public void onResume() {
         super.onResume();
-        showBattery();
         refresh.removeCallbacks(statusTick);refresh.post(statusTick);
         if(agent!=null && (agent.isEnabled() || Local2Client.get(this).enabled() || Local3Client.get(this).enabled())) {
             AgentService.ensureRunning(this);

@@ -28,6 +28,7 @@ import java.util.List;
  * with the visible browser and never controls other applications.
  */
 public final class BackgroundBrowser implements AgentClient.CommandHandler {
+    @Override public String sessionSource(){return shared?"shared_android":"background";}
     @Override public java.util.List<WebView> browserTabs(){restore();return new java.util.ArrayList<>(tabs);}
     @Override public WebView selectedWebView(){restore();return current;}
     private static final String PREF="browser_mcp_v1";
@@ -45,10 +46,7 @@ public final class BackgroundBrowser implements AgentClient.CommandHandler {
     private AgentClient.ResultCallback pendingUploadCallback;
     private String pendingUploadSelector="";
     private WebView pendingUploadWeb;
-    // Armed only by an explicit owner-authorized MCP download_file action.
-    private AgentClient.ResultCallback pendingDownloadCallback;
-    private WebView pendingDownloadWeb;
-    private JSONObject pendingDownloadOptions;
+    private final McpDownloads downloads=new McpDownloads();
 
     public BackgroundBrowser(Context context){
         app=context.getApplicationContext();
@@ -71,15 +69,17 @@ public final class BackgroundBrowser implements AgentClient.CommandHandler {
                 ((android.content.MutableContextWrapper)web.getContext()).setBaseContext(app);
             configureWebView(web);web.onResume();
         }
+        AgentVision.ensureMeasured(current);
     }
     SharedTabs releaseSharedTabs(){
         closed=true;main.removeCallbacksAndMessages(null);
+        downloads.cancel("Moteur web remplacé avant la confirmation du téléchargement.");
         SharedTabs state=new SharedTabs(new ArrayList<>(tabs),current);
         tabs.clear();current=null;return state;
     }
     private WebView createWebView(){
         WebView web=new WebView(new android.content.MutableContextWrapper(app));
-        configureWebView(web);return web;
+        configureWebView(web);AgentVision.ensureMeasured(web);return web;
     }
     private void configureWebView(WebView web){
         WebSettings s=web.getSettings();
@@ -145,22 +145,7 @@ public final class BackgroundBrowser implements AgentClient.CommandHandler {
                 return deliverPendingUpload(view,callback);
             }
         });
-        web.setDownloadListener((url,userAgent,disposition,mime,length)->{
-            AgentClient.ResultCallback cb=pendingDownloadCallback;
-            if(cb==null||pendingDownloadWeb!=web||!cb.isActive())return;
-            final JSONObject options=pendingDownloadOptions==null?new JSONObject():pendingDownloadOptions;
-            pendingDownloadCallback=null;pendingDownloadWeb=null;pendingDownloadOptions=null;
-            if(url!=null&&url.startsWith("blob:")){
-                // Resolve only a visible HTTPS video source, never arbitrary blob bytes.
-                web.evaluateJavascript(BrowserScripts.linkUrl(JSONObject.quote("video")),raw->{
-                    String source=jsResult(raw);
-                    if(BrowserPolicy.webUrl(source))downloadResolved(web,source,mime,options,cb);
-                    else cb.finish(false,"Téléchargement blob non disponible sans source HTTPS.");
-                });
-                return;
-            }
-            downloadResolved(web,url,mime,options,cb);
-        });
+        web.setDownloadListener((url,userAgent,disposition,mime,length)->downloads.accept(web,url,mime));
         BrowserViewport.apply(app,web,web.getUrl()==null?BrowserWebState.url(web):web.getUrl());
     }
 
@@ -220,8 +205,9 @@ public final class BackgroundBrowser implements AgentClient.CommandHandler {
     // The last visible URL is recorded by AgentService. Do not force a loadUrl
     // into this autonomous WebView: that could discard a pending form or upload.
     public void restore(){
-        if(closed || (shared && current!=null && current.getUrl()!=null))return;
-        String url=app.getSharedPreferences(PREF,Context.MODE_PRIVATE).getString("last_page",DEFAULT_URL);
+        if(closed || (current!=null && current.getUrl()!=null))return;
+        String url=shared&&current!=null?BrowserWebState.url(current):
+            app.getSharedPreferences(PREF,Context.MODE_PRIVATE).getString("last_page",DEFAULT_URL);
         if(!BrowserPolicy.publicUrl(url))url=DEFAULT_URL;
         if(current==null){current=createWebView();tabs.add(current);}
         if(current.getUrl()==null&&!loading){loading=true;current.loadUrl(url);}
@@ -231,6 +217,7 @@ public final class BackgroundBrowser implements AgentClient.CommandHandler {
 
     public void destroy(){
         closed=true;main.removeCallbacksAndMessages(null);
+        downloads.cancel("Moteur web remplacé avant la confirmation du téléchargement.");
         for(WebView web:new ArrayList<>(tabs)){try{BrowserWebState.close(web);web.stopLoading();web.destroy();}catch(Exception ignored){}}
         tabs.clear();current=null;
         if(pendingUploadCallback!=null)pendingUploadCallback.finish(false,"Moteur autonome arrêté pendant l'importation.");
@@ -257,6 +244,9 @@ public final class BackgroundBrowser implements AgentClient.CommandHandler {
         String action=command.optString("action","");
         JSONObject args=command.optJSONObject("args");if(args==null)args=new JSONObject();
         final JSONObject parameters=args;
+        if(shared&&"resume_visible_page".equals(action)){
+            callback.finish(true,"L’onglet Android est déjà partagé. Aucun rechargement effectué.");return;
+        }
         if(DesktopCommands.handles(action,args)){
             if(DesktopCommands.nativeTarget(command)){DesktopCommands.execute(app,null,action,args,callback);return;}
             JSONObject observation=BrowserAutomation.targetedObservation(action,args);
@@ -331,7 +321,7 @@ public final class BackgroundBrowser implements AgentClient.CommandHandler {
                     final String networkWarning=failures.containsKey(current)?failures.get(current):"";
                     WebView web=current;String page=pageUrl(),title=pageTitle();
                     web.evaluateJavascript(BrowserScripts.readPage(),raw->{
-                        try{JSONObject result=new JSONObject();result.put("url",page);result.put("title",title);JSONObject details=new JSONObject(jsResult(raw));result.put("text",details.optString("text"));result.put("elements",details.optJSONArray("elements"));result.put("media",details.optJSONArray("media"));result.put("document_url",details.optString("document_url"));result.put("session_source",shared?"shared_android":"background");result.put("network_warning",networkWarning);result.put("visibility",details.optString("visibility"));result.put("forms",details.optInt("forms"));result.put("ready",details.optString("ready"));WebPdfReader.enrich(app,page,result,cb);}
+                        try{JSONObject result=new JSONObject();result.put("url",page);result.put("title",title);JSONObject details=new JSONObject(jsResult(raw));result.put("text",details.optString("text"));result.put("elements",details.optJSONArray("elements"));result.put("media",details.optJSONArray("media"));result.put("document_url",details.optString("document_url"));result.put("session_source",sessionSource());result.put("tab_id",BrowserTabIds.id(web));result.put("visible",false);result.put("network_warning",networkWarning);result.put("visibility",details.optString("visibility"));result.put("forms",details.optInt("forms"));result.put("ready",details.optString("ready"));WebPdfReader.enrich(app,page,result,cb);}
                         catch(Exception e){cb.finish(false,"Lecture de page impossible.");}
                     });return;
                 }
@@ -371,6 +361,9 @@ public final class BackgroundBrowser implements AgentClient.CommandHandler {
                     int index=BrowserTabIds.index(tabs,args,-1);
                     if(index<0||index>=tabs.size()){cb.finish(false,"Onglet introuvable.");return;}
                     current=tabs.get(index);AgentVision.ensureMeasured(current);saveSharedTabs();
+                    if(shared&&current.getUrl()==null){
+                        loading=false;restore();
+                    }
                     cb.finish(true,new JSONObject().put("selected",true).put("id",BrowserTabIds.id(current))
                         .put("tab_index",index).put("url",pageUrl()).put("page_loaded",BrowserWebState.loaded(current))
                         .put("visible",false).put("network_warning",failures.containsKey(current)?failures.get(current):"").toString());return;
@@ -394,7 +387,7 @@ public final class BackgroundBrowser implements AgentClient.CommandHandler {
                         (ok,message)->cb.finish(ok,message));return;
                 }
                 case "upload_file":startMcpUpload(current,args,cb);return;
-                case "download_file":startMcpDownload(current,args,cb);return;
+                case "download_file":downloads.start(current,args,cb,true);return;
                 case "preview":case "screenshot":preview(cb);return;
                 default:cb.finish(false,"Commande inconnue.");
             }
@@ -419,40 +412,74 @@ public final class BackgroundBrowser implements AgentClient.CommandHandler {
     private void startMcpUpload(WebView web,JSONObject args,AgentClient.ResultCallback cb){
         BrowserAutomation.upload(app,web,args,cb);
     }
-    private void startMcpDownload(WebView web,JSONObject args,AgentClient.ResultCallback cb){
-        String expected=args.optString("expected_host","");String host=web.getUrl()==null?null:Uri.parse(web.getUrl()).getHost();
-        if(host==null||(!expected.isEmpty()&&!expected.equalsIgnoreCase(host))){cb.finish(false,"Destination de téléchargement différente de celle autorisée.");return;}
-        String direct=args.optString("url","");
-        if(!direct.isEmpty()){downloadResolved(web,direct,args.optString("mime_type",""),args,cb);return;}
-        String selector=args.optString("selector","");if(selector.isEmpty()){cb.finish(false,"URL ou sélecteur requis.");return;}
-        web.evaluateJavascript(BrowserScripts.linkUrl(JSONObject.quote(selector)),raw->{
-            if(!cb.isActive())return;
-            String url=jsResult(raw);
-            if(!url.isEmpty()){downloadResolved(web,url,args.optString("mime_type",""),args,cb);return;}
-            // JS-driven download buttons have no href: arm one explicit user-requested click.
-            if(pendingDownloadCallback!=null){cb.finish(false,"Un autre téléchargement est déjà attendu.");return;}
-            pendingDownloadCallback=cb;pendingDownloadWeb=web;pendingDownloadOptions=args;
-            web.evaluateJavascript(BrowserScripts.click(JSONObject.quote(selector)),clicked->{
-                if(!"Clic effectué".equals(jsResult(clicked))&&pendingDownloadCallback==cb){
-                    pendingDownloadCallback=null;pendingDownloadWeb=null;pendingDownloadOptions=null;
-                    cb.finish(false,"Bouton de téléchargement introuvable.");
+    /** One explicitly requested download at a time, whether the Android tab
+     * is paused or already handed to the service. Never accept a stray download. */
+    static final class McpDownloads {
+        private WebView target;
+        private long document;
+        private AgentClient.ResultCallback pending;
+        private JSONObject options;
+        private final Runnable timeout=()->cancel("Aucun téléchargement détecté après le clic.");
+
+        void cancel(String reason){
+            AgentClient.ResultCallback cb=pending;
+            clear();
+            if(cb!=null)cb.finish(false,reason);
+        }
+        private void clear(){
+            WorkspaceCommands.UI.removeCallbacks(timeout);
+            pending=null;target=null;options=null;
+        }
+        boolean accept(WebView web,String url,String mime){
+            if(pending==null||web!=target)return false;
+            if(!pending.isActive()||!BrowserWebState.alive(web)||BrowserWebState.documentVersion(web)!=document){
+                cancel("Onglet ou autorisation modifiés pendant le téléchargement.");return true;
+            }
+            AgentClient.ResultCallback cb=pending;
+            JSONObject args=options;
+            clear();
+            if(url!=null&&url.startsWith("blob:")){
+                // As before, only resolve a page's public HTTPS video source.
+                web.evaluateJavascript(BrowserScripts.linkUrl(JSONObject.quote("video")),raw->{
+                    String source=jsResult(raw);
+                    if(BrowserPolicy.publicUrl(source)&&source.startsWith("https://"))resolved(web,source,mime,args,cb);
+                    else cb.finish(false,"Téléchargement blob non disponible sans source HTTPS.");
+                });
+            }else resolved(web,url,mime,args,cb);
+            return true;
+        }
+        void start(WebView web,JSONObject args,AgentClient.ResultCallback cb,boolean allowButton){
+            String expected=args.optString("expected_host","");
+            String host=web.getUrl()==null?null:Uri.parse(web.getUrl()).getHost();
+            if(host==null||(!expected.isEmpty()&&!expected.equalsIgnoreCase(host))){
+                cb.finish(false,"Destination de téléchargement différente de celle autorisée.");return;
+            }
+            String direct=args.optString("url","");
+            if(!direct.isEmpty()){resolved(web,direct,args.optString("mime_type",""),args,cb);return;}
+            String selector=args.optString("selector","");
+            if(selector.isEmpty()){cb.finish(false,"URL ou sélecteur requis.");return;}
+            long version=BrowserWebState.documentVersion(web);
+            web.evaluateJavascript(BrowserScripts.linkUrl(JSONObject.quote(selector)),raw->{
+                if(!cb.isActive())return;
+                if(!BrowserWebState.alive(web)||BrowserWebState.documentVersion(web)!=version){
+                    cb.finish(false,"Page modifiée avant le téléchargement.");return;
                 }
+                String url=jsResult(raw);
+                if(!url.isEmpty()){resolved(web,url,args.optString("mime_type",""),args,cb);return;}
+                if(!allowButton){cb.finish(false,"Lien de téléchargement introuvable.");return;}
+                if(pending!=null){cb.finish(false,"Un autre téléchargement est déjà attendu.");return;}
+                pending=cb;target=web;document=version;options=args;
+                WorkspaceCommands.UI.postDelayed(timeout,30000L);
+                web.evaluateJavascript(BrowserScripts.click(JSONObject.quote(selector)),clicked->{
+                    if(pending==cb&&!"Clic effectué".equals(jsResult(clicked)))cancel("Bouton de téléchargement introuvable.");
+                });
             });
-            main.postDelayed(()->{
-                if(pendingDownloadCallback==cb){
-                    pendingDownloadCallback=null;pendingDownloadWeb=null;pendingDownloadOptions=null;
-                    cb.finish(false,"Aucun téléchargement détecté après le clic.");
-                }
-            },30000L);
-        });
-    }
-    private void downloadResolved(WebView web,String url,String mime,AgentClient.ResultCallback cb){
-        downloadResolved(web,url,mime,new JSONObject(),cb);
-    }
-    private void downloadResolved(WebView web,String url,String mime,JSONObject options,AgentClient.ResultCallback cb){
-        if(!cb.isActive()||!BrowserWebState.alive(web))return;
-        if(!BrowserPolicy.webUrl(url)){cb.finish(false,"Adresse de téléchargement HTTP ou HTTPS requise.");return;}
-        BrowserDownloads.start(app,url,web.getSettings().getUserAgentString(),mime,options,cb);
+        }
+        private void resolved(WebView web,String url,String mime,JSONObject args,AgentClient.ResultCallback cb){
+            if(!cb.isActive()||!BrowserWebState.alive(web))return;
+            if(!BrowserPolicy.publicUrl(url)){cb.finish(false,"Adresse de téléchargement HTTP ou HTTPS publique requise.");return;}
+            BrowserDownloads.start(web.getContext().getApplicationContext(),url,web.getSettings().getUserAgentString(),mime,args,cb);
+        }
     }
     private void waitForElement(WebView web,String selector,int timeout,AgentClient.ResultCallback cb){
         if(selector.isEmpty()||selector.length()>=350){cb.finish(false,"Sélecteur invalide.");return;}

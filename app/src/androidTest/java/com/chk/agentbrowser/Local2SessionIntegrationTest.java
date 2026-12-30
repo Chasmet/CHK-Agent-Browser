@@ -79,6 +79,14 @@ public final class Local2SessionIntegrationTest {
         return result;
     }
     private Outcome call(String action,JSONObject args)throws Exception{return start(action,args).await();}
+    private Outcome relayStep(String action,JSONObject args)throws Exception{
+        Outcome out=new Outcome();
+        JSONObject command=new JSONObject().put("action",action).put("args",args);
+        instrument.runOnMainSync(()->AgentClient.get(app).executeTaskStep(command,(ok,message)->{
+            out.ok=ok;out.message=message;out.done.countDown();
+        }));
+        return out.await();
+    }
     private Outcome nativeAction(String action,JSONObject args)throws Exception{
         return call("android_action",new JSONObject().put("action",action).put("args",args));
     }
@@ -140,6 +148,56 @@ public final class Local2SessionIntegrationTest {
         instrument.runOnMainSync(()->{assertSame(original,current());settings.finish();});settings=null;
         instrument.waitForIdleSync();
         instrument.runOnMainSync(()->assertSame(original,current()));
+    }
+    @Test public void relayUsesOwnersDomEvenWhenBothLocalChannelsAreOff()throws Exception{
+        SharedPreferences third=app.getSharedPreferences("chk_local3_v1",0);
+        boolean oldThird=third.getBoolean("enabled",false);
+        try{
+            local.edit().putBoolean("enabled",false).commit();
+            third.edit().putBoolean("enabled",false).commit();
+            openBrowser();
+            WebView original=current();
+            settings=(SettingsActivity)instrument.startActivitySync(new Intent(app,SettingsActivity.class)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            instrument.waitForIdleSync();
+            // Enable dispatch only after onResume. No relay polling or external page is needed.
+            render.edit().putBoolean("enabled",true).commit();
+            AgentClient client=AgentClient.get(app);
+            AgentClient.ResultCallback relay=(ok,message)->{};
+            instrument.runOnMainSync(()->{
+                AgentClient.CommandHandler owner=client.controlBrowser(relay);
+                assertNotNull(owner);
+                assertFalse(owner.visible());
+                assertSame(original,owner.selectedWebView());
+                assertEquals("shared_android",owner.sessionSource());
+            });
+            assertTrue(relayStep("click",new JSONObject().put("selector","#button")).ok);
+            JSONObject page=relayStep("read_page",new JSONObject()).json();
+            assertTrue(page.getString("text").contains("Clicked exactly once"));
+            assertFalse(page.getBoolean("visible"));
+            String tab=page.getString("tab_id");
+            MainActivity closing=browser;
+            instrument.runOnMainSync(closing::finish);
+            java.util.concurrent.atomic.AtomicBoolean destroyed=new java.util.concurrent.atomic.AtomicBoolean();
+            for(int i=0;i<60&&!destroyed.get();i++){
+                instrument.runOnMainSync(()->destroyed.set(closing.isDestroyed()));
+                if(!destroyed.get())Thread.sleep(100);
+            }
+            assertTrue("Activity not destroyed",destroyed.get());browser=null;
+            instrument.runOnMainSync(()->{
+                client.closeRetainedBrowserIfIdle();
+                assertSame(original,client.controlBrowser(relay).selectedWebView());
+            });
+            JSONObject retained=relayStep("read_page",new JSONObject()).json();
+            assertEquals(tab,retained.getString("tab_id"));
+            assertTrue(retained.getString("text").contains("Clicked exactly once"));
+            render.edit().putBoolean("autonomous_mode",false).commit();
+            instrument.runOnMainSync(()->assertNull(client.controlBrowser(relay)));
+            assertFalse(relayStep("read_page",new JSONObject()).ok);
+        }finally{
+            render.edit().putBoolean("enabled",false).commit();
+            third.edit().putBoolean("enabled",oldThird).commit();
+        }
     }
     @Test public void local3DurableWorkflowKeepsOwnerTabsWhileSettingsIsInFront()throws Exception {
         SharedPreferences third=app.getSharedPreferences("chk_local3_v1",0);

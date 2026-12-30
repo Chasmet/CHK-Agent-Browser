@@ -7,7 +7,9 @@ import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.Service;
 import android.content.Context;
+import android.content.BroadcastReceiver;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.pm.ServiceInfo;
 import android.os.Build;
 import android.os.IBinder;
@@ -58,7 +60,21 @@ public final class AgentService extends Service implements AgentClient.IncomingL
             .put("last_stop",p.getString("last_stop","aucun arrêt enregistré"))
             .put("start_error",p.getString("start_error","aucun"))
             .put("next_recovery_at",p.getLong("next_recovery_at",0))
-            .put("rapid_stops",p.getInt("rapid_stops",0));}catch(org.json.JSONException ignored){}
+            .put("rapid_stops",p.getInt("rapid_stops",0))
+            .put("eco_mode",AgentClient.get(c).isEcoMode())
+            .put("cpu_lock_held",service!=null && service.sessionLock!=null && service.sessionLock.isHeld())
+            .put("screen_off_commands",service==null?0:service.screenOffCommands)
+            .put("last_screen_off_command_ms",service==null?0L:service.lastScreenOffCommand);
+            PowerManager power=(PowerManager)c.getSystemService(POWER_SERVICE);
+            if(power!=null)value.put("interactive",power.isInteractive())
+                .put("device_idle",power.isDeviceIdleMode())
+                .put("power_save",power.isPowerSaveMode())
+                .put("battery_exempt",power.isIgnoringBatteryOptimizations(c.getPackageName()));
+            if(Build.VERSION.SDK_INT>=28){
+                android.app.ActivityManager am=(android.app.ActivityManager)c.getSystemService(ACTIVITY_SERVICE);
+                if(am!=null)value.put("background_restricted",am.isBackgroundRestricted());
+            }
+        }catch(org.json.JSONException | RuntimeException ignored){}
         return value;
     }
     static long recoveryDelay(int rapidStops){return Math.min(900000L,60000L << Math.min(4,Math.max(0,rapidStops-1)));}
@@ -77,6 +93,44 @@ public final class AgentService extends Service implements AgentClient.IncomingL
         if(foregroundReady){Local2Client.get(this).reconnect();Local3Client.get(this).reconnect();}
     }
     private PowerManager.WakeLock sessionLock;
+    private boolean observingPower;
+    private volatile long lastCommand=-1L;
+    private volatile int screenOffCommands;
+    private volatile long lastScreenOffCommand;
+    private final BroadcastReceiver powerEvents=new BroadcastReceiver(){
+        @Override public void onReceive(Context context,Intent intent){
+            if(!foregroundReady || deliberateStop || intent==null)return;
+            String action=intent.getAction();
+            PowerManager power=(PowerManager)getSystemService(POWER_SERVICE);
+            maintainSessionLock();
+            // Idle maintenance windows can arrive with no change of network.
+            if(Intent.ACTION_SCREEN_ON.equals(action)
+                    || (PowerManager.ACTION_DEVICE_IDLE_MODE_CHANGED.equals(action) && !power.isDeviceIdleMode())
+                    || (PowerManager.ACTION_POWER_SAVE_MODE_CHANGED.equals(action) && !power.isPowerSaveMode())){
+                networkChanged();
+            }
+        }
+    };
+    static boolean recentCommand(){
+        AgentService live=instance;
+        return live!=null && live.foregroundReady && SessionPowerPolicy.recent(live.lastCommand,SystemClock.elapsedRealtime());
+    }
+    static void commandStarted(){
+        AgentService live=instance;
+        if(live==null)return;
+        if(android.os.Looper.myLooper()==live.main.getLooper())live.recordCommand();
+        else live.main.post(live::recordCommand);
+    }
+    private void recordCommand(){
+        if(instance!=this || !foregroundReady || deliberateStop)return;
+        lastCommand=SystemClock.elapsedRealtime();
+        PowerManager power=(PowerManager)getSystemService(POWER_SERVICE);
+        if(power!=null && !power.isInteractive()){
+            screenOffCommands++;
+            lastScreenOffCommand=System.currentTimeMillis();
+        }
+        maintainSessionLock();
+    }
     private ConnectivityManager connectivity;
     private ConnectivityManager.NetworkCallback networkCallback;
     private String networkSignature="";
@@ -98,12 +152,15 @@ public final class AgentService extends Service implements AgentClient.IncomingL
     };
     private void maintainSessionLock(){
         if(sessionLock==null)return;
-        if(sessionLock.isHeld())sessionLock.release();
-        // Bounded and renewed only while the user-enabled foreground session runs.
         AgentClient client=AgentClient.get(this);
-        if((client.isEnabled() || Local2Client.get(this).enabled() || Local3Client.get(this).enabled())
-            &&(!client.isEcoMode()||client.isExecuting()||Local2Client.get(this).isExecuting()||Local3Client.get(this).isExecuting()))
-            sessionLock.acquire(120000L);
+        boolean enabled=foregroundReady && !deliberateStop &&
+            (client.isEnabled() || Local2Client.get(this).enabled() || Local3Client.get(this).enabled());
+        boolean busy=client.isExecuting() || Local2Client.get(this).isExecuting() || Local3Client.get(this).isExecuting();
+        long timeout=SessionPowerPolicy.leaseMs(enabled,client.isEcoMode(),busy,lastCommand,SystemClock.elapsedRealtime());
+        // A non-reference-counted wake lock can be renewed without a release gap.
+        // No screen wake-up, unlock or display flag is requested.
+        if(timeout>0)sessionLock.acquire(timeout);
+        else if(sessionLock.isHeld())sessionLock.release();
     }
 
     public static void ensureRunning(Context context) {
@@ -148,6 +205,17 @@ public final class AgentService extends Service implements AgentClient.IncomingL
         PowerManager power=(PowerManager)getSystemService(POWER_SERVICE);
         sessionLock=power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,"CHKAgentBrowser:McpSession");
         sessionLock.setReferenceCounted(false);
+        IntentFilter filter=new IntentFilter(Intent.ACTION_SCREEN_ON);
+        filter.addAction(Intent.ACTION_SCREEN_OFF);
+        filter.addAction(PowerManager.ACTION_DEVICE_IDLE_MODE_CHANGED);
+        filter.addAction(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED);
+        try{
+            if(Build.VERSION.SDK_INT>=33)registerReceiver(powerEvents,filter,Context.RECEIVER_NOT_EXPORTED);
+            else registerReceiver(powerEvents,filter);
+            observingPower=true;
+        }catch(RuntimeException failure){
+            AgentLog.add(this,"veille","Suivi système indisponible : "+failure.getClass().getSimpleName());
+        }
         connectivity=(ConnectivityManager)getSystemService(CONNECTIVITY_SERVICE);
         networkCallback=new ConnectivityManager.NetworkCallback(){
             @Override public void onAvailable(Network network){
@@ -233,7 +301,8 @@ public final class AgentService extends Service implements AgentClient.IncomingL
         if(background==null && AgentClient.get(this).isEnabled()) {
             try {
                 background=new BackgroundBrowser(this);
-                background.restore();
+                AgentClient client=AgentClient.get(this);
+                if(client.isAutonomous() && !client.hasOwnerBrowser())background.restore();
                 AgentClient.get(this).setBackgroundHandler(background);
             }catch(RuntimeException failure) {
                 AgentLog.add(this,"webview","moteur autonome indisponible : "+failure.getClass().getSimpleName());
@@ -323,7 +392,11 @@ public final class AgentService extends Service implements AgentClient.IncomingL
     }
     public static void refresh(Context context) {
         AgentService running=instance;
-        if(running!=null)running.refreshNotification();
+        if(running!=null)running.main.post(()->{
+            if(instance!=running || !running.foregroundReady || running.deliberateStop)return;
+            running.maintainSessionLock();
+            running.refreshNotification();
+        });
     }
     @Override public void waitingForApproval(String action) {
         if(AgentClient.get(this).isAutonomous())return;
@@ -377,6 +450,10 @@ public final class AgentService extends Service implements AgentClient.IncomingL
         health.edit().putString("last_stop",stopReason).putLong("last_destroy_elapsed",now)
             .putInt("rapid_stops",deliberateStop?0:rapid).apply();
         main.removeCallbacksAndMessages(null);
+        if(observingPower){
+            unregisterReceiver(powerEvents);
+            observingPower=false;
+        }
         if(sessionLock!=null&&sessionLock.isHeld())sessionLock.release();
         if(connectivity!=null&&networkCallback!=null){
             try{connectivity.unregisterNetworkCallback(networkCallback);}catch(RuntimeException ignored){}

@@ -41,6 +41,11 @@ final class ServiceDiagnostics {
         long exitTime=p.getLong("exit_time",0),next=state.optLong("next_recovery_at");
         String exitDate=exitTime==0?"":new java.text.SimpleDateFormat("dd/MM HH:mm:ss",java.util.Locale.FRANCE).format(new java.util.Date(exitTime));
         return "Service Android : "+(state.optBoolean("foreground")?"actif au premier plan · notification persistante":state.optBoolean("running")?"initialisation":"arrêté")
+            +"\nVeille : "+(state.optBoolean("device_idle")?"profonde":state.optBoolean("interactive")?"écran actif":"écran inactif")
+            +" · mode éco MCP "+(state.optBoolean("eco_mode")?"actif":"inactif")
+            +" · verrou processeur "+(state.optBoolean("cpu_lock_held")?"actif":"inactif")
+            +"\nRestriction arrière-plan Android : "+(!state.has("background_restricted")?"inconnue":state.optBoolean("background_restricted")?"oui":"non")
+            +"\nCommandes reçues écran éteint durant la session : "+state.optInt("screen_off_commands")
             +"\nDurée de cette session service : "+(state.optLong("uptime_ms")/1000)+" s"
             +"\nDernière fin de service : "+state.optString("last_stop")
             +"\nDernier refus de démarrage : "+state.optString("start_error")

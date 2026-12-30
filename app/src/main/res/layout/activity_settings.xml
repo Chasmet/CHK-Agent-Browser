@@ -120,7 +120,7 @@
                     android:text="Réglages de batterie Android"/>
                 <Switch android:id="@+id/eco_mode" style="@style/PrefsToggle" android:text="Mode éco MCP"/>
                 <TextView style="@style/PrefsText"
-                    android:text="Réduit la consommation. Les commandes peuvent arriver plus tard quand l’écran est éteint."/>
+                    android:text="Laisse ce mode désactivé pour garder une réponse rapide pendant le travail, écran éteint. La connexion consomme alors plus de batterie."/>
             </LinearLayout>
 
             <TextView style="@style/PrefsSection" android:text="Mises à jour"/>
