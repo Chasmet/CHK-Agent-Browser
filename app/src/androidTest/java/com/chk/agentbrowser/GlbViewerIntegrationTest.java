@@ -740,7 +740,7 @@ public final class GlbViewerIntegrationTest {
     }
 
     /** A complete glTF 2.0 binary, including all geometry, PNG bytes and animation buffers. */
-    /** Lossless Meshopt encoding of the fixture's four positions and three animation keys.
+    /** Lossless Meshopt encoding of the fixture's positions, indices and animation keys.
      * Generated with meshoptimizer 0.20, then embedded in the physical BIN chunk.
      * The decoded buffer has no URI and its original accessors must use Meshopt. */
     private static byte[] meshoptGlb(String defect) throws Exception {
@@ -754,17 +754,19 @@ public final class GlbViewerIntegrationTest {
         // Keep the remaining attributes and PNG intact but poison the original
         // position and translation data so only the compressed streams can work.
         java.util.Arrays.fill(bin, 0, 48, (byte) 0);
+        java.util.Arrays.fill(bin, 128, 140, (byte) 0);
         java.util.Arrays.fill(bin, 152, 188, (byte) 0);
         ByteArrayOutputStream data = new ByteArrayOutputStream();
         data.write(bin);
         model.getJSONArray("extensionsUsed").put("EXT_meshopt_compression");
         model.put("extensionsRequired", new JSONArray().put("EXT_meshopt_compression"));
-        buffers.put(new JSONObject().put("byteLength", 84)
+        buffers.put(new JSONObject().put("byteLength", 96)
                 .put("extensions", new JSONObject().put("EXT_meshopt_compression", new JSONObject().put("fallback", true))));
         JSONArray views = model.getJSONArray("bufferViews");
         String[] payloads = {
             "a00000000133000000ffff000000010c000000ff000000000000000000000000000000000000000000000000000080bf000080bf00000000",
-            "a0000000013c000000ffff00000000000000000000000000000000000000000000000000000000000000bf0000000000000000"
+            "a0000000013c000000ffff00000000000000000000000000000000000000000000000000000000000000bf0000000000000000",
+            "d100040406080400000000"
         };
         for (int i = 0; i < payloads.length; i++) {
             while (data.size() % 4 != 0) data.write(0);
@@ -773,9 +775,9 @@ public final class GlbViewerIntegrationTest {
             for (int b = 0; b < encoded.length(); b += 2)
                 data.write(Integer.parseInt(encoded.substring(b, b + 2), 16));
             JSONObject compression = new JSONObject().put("buffer", 0).put("byteOffset", start)
-                    .put("byteLength", encoded.length() / 2).put("byteStride", 12)
-                    .put("count", i == 0 ? 4 : 3).put("mode", "ATTRIBUTES");
-            views.getJSONObject(i == 0 ? 0 : 5).put("buffer", 1).put("byteOffset", i == 0 ? 0 : 48)
+                    .put("byteLength", encoded.length() / 2).put("byteStride", i == 2 ? 2 : 12)
+                    .put("count", i == 0 ? 4 : i == 1 ? 3 : 6).put("mode", i == 2 ? "INDICES" : "ATTRIBUTES");
+            views.getJSONObject(i == 0 ? 0 : i == 1 ? 5 : 3).put("buffer", 1).put("byteOffset", i == 0 ? 0 : i == 1 ? 48 : 84)
                     .put("extensions", new JSONObject().put("EXT_meshopt_compression", compression));
         }
         buffers.getJSONObject(0).put("byteLength", data.size());
