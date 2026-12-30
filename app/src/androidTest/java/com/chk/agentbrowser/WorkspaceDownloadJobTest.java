@@ -53,8 +53,10 @@ public final class WorkspaceDownloadJobTest {
                 for (int i = 0; i < 32; i++) stream.write(block);
             }
             String sha = WorkspaceTransfer.hash(source);
+            // Mirrors Android's visible completion, without the privileged
+            // DOWNLOAD_WITHOUT_NOTIFICATION permission for hidden fixtures.
             nativeId = manager.addCompletedDownload(path, "CHK fixture", false,
-                    "application/octet-stream", source.getAbsolutePath(), source.length(), false);
+                    "application/octet-stream", source.getAbsolutePath(), source.length(), true);
             assertTrue(nativeId > 0);
             DownloadJournal.save(journal, new JSONObject().put("id", id).put("state", "downloading")
                     .put("direct_workspace", true).put("filename", source.getName())
