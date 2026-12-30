@@ -190,6 +190,11 @@ final class AgentVision {
             final Window window=NativeKeyboard.window();
             if(window!=null&&(window.getAttributes().flags&WindowManager.LayoutParams.FLAG_SECURE)!=0)
                 throw new Exception("Cette fenêtre protège sa capture.");
+            if(!isWeb && root.findViewById(R.id.glb_surface) instanceof android.view.SurfaceView){
+                if(Build.VERSION.SDK_INT<24)throw new Exception("PixelCopy nécessite Android 7. Utiliser files_render.");
+                new GlbSurfaceCapture(app,root,root.findViewById(R.id.glb_surface),info,cb).start();
+                return;
+            }
             Bitmap bitmap=Bitmap.createBitmap(info.getInt("image_width"),info.getInt("image_height"),Bitmap.Config.ARGB_8888);
             if(Build.VERSION.SDK_INT>=26&&window!=null&&foreground&&root.isAttachedToWindow()){
                 try{
@@ -246,7 +251,7 @@ final class AgentVision {
         Canvas canvas=new Canvas(bitmap);canvas.drawColor(android.graphics.Color.WHITE);canvas.scale(bitmap.getWidth()/(float)root.getWidth(),bitmap.getHeight()/(float)root.getHeight());root.draw(canvas);
         finish(bitmap,info,"retained_view_render",cb);
     }
-    private static void finish(Bitmap bitmap,JSONObject info,String source,AgentClient.ResultCallback cb)throws Exception{
+    static void finish(Bitmap bitmap,JSONObject info,String source,AgentClient.ResultCallback cb)throws Exception{
         finish(bitmap,info,source,cb,null);
     }
     private static void finish(Bitmap bitmap,JSONObject info,String source,AgentClient.ResultCallback cb,WebView web)throws Exception{

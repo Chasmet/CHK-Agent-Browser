@@ -12,7 +12,7 @@ final class WorkspaceCapabilities {
         List<JSONObject> all=new ArrayList<>();
         add(all,"files_browser_capabilities","Importation et formulaires web depuis Local 2 Windows 1.3 ou supérieur, via desktop tool browser.");
         add(all,"files_browser_upload_status","Journal persistant des sélections web : selected ne prouve pas le téléversement distant.","id:string");
-        add(all,"files_open","Ouvre la visionneuse CHK ; succès seulement après chargement et fenêtre au premier plan.","path:string");
+        add(all,"files_open","Ouvre en privé si CHK est en arrière-plan ou si background=true. Distingue ouverture, fenêtre visible et pixels vérifiés.","path:string","background:boolean?");
         add(all,"files_detect_format","Extension, MIME et signature ; capacités et avertissements réels.","path:string");
         add(all,"files_copy_content","Prépare le texte complet jusqu’à 200000 caractères, sans toucher au presse-papiers Android.","path:string");
         add(all,"files_archive_list","Liste paginée du ZIP sans extraction, 100 entrées par page, maximum 5000.","path:string","offset:integer?");
@@ -56,7 +56,9 @@ final class WorkspaceCapabilities {
         add(all,"document_create","Crée sans écraser : pdf/docx avec title et text ; xlsx/csv avec rows ; pptx avec slides [{title,text}] ; json avec data ; txt avec text. Office : texte et valeurs simples, pas de macros, formules ou édition arbitraire d’un document existant.","path:string","format:string","title:string?","text:string?","rows:array?","slides:array?","data:object?");
         add(all,"document_read","Extraction PDF/DOCX/images, valeurs XLSX et texte PPTX (OCR local si nécessaire ; formules non calculées).","path:string","page:integer?","page_count:integer?","offset:integer?");
         add(all,"document_page","Aperçu d’une page PDF, indice à partir de zéro ; autorisation d’aperçus requise.","path:string","page:integer?");
-        add(all,"files_preview","Aperçu d’image ou PDF ; autorisation d’aperçus requise.","path:string");
+        add(all,"files_preview","JPEG hors écran. Page PDF historique à partir de 0. Relais limité au chemin, suffixe #chk-preview?yaw=45&zoom=1.2 ou #chk-preview?page=1.","path:string","width:integer?","height:integer?","page:integer?","time_s:number?","yaw:number?","pitch:number?","zoom:number?","animation_index:integer?","test_animation:boolean?","expected_sha256:string?","expected_size:integer?","compute_sha256:boolean?","view:string?");
+        add(all,"files_render","Rendu privé avec partage des aperçus. Page dès 1, temps en secondes. GLB en degrés, animation dès 0, test de mouvement entre deux poses. Une tâche conserve seulement les mesures.","path:string","width:integer?","height:integer?","page:integer?","time_s:number?","yaw:number?","pitch:number?","zoom:number?","animation_index:integer?","test_animation:boolean?","expected_sha256:string?","expected_size:integer?","compute_sha256:boolean?","metadata_only:boolean?");
+        add(all,"files_inspect","Analyse sans JPEG. SHA-256 calculé par défaut. integrity_verified exige une empreinte de référence.","path:string","compute_sha256:boolean?","expected_sha256:string?","expected_size:integer?","page:integer?","time_s:number?");
         add(all,"media_info","Durée, pistes, résolution et métadonnées locales.","path:string");
         add(all,"media_frame","Image vidéo à time_ms (image clé la plus proche).","path:string","time_ms:integer?");
         add(all,"media_codecs","Codecs réellement disponibles sur cet Android.");
@@ -93,7 +95,7 @@ final class WorkspaceCapabilities {
         add(all,"workspace_status","États Android et version du protocole ; fichiers privés et autorisations externes séparés.");
         String query=args.optString("query","").toLowerCase(Locale.ROOT);List<JSONObject> selected=new ArrayList<>();for(JSONObject item:all)if(item.getString("action").contains(query))selected.add(item);
         int offset=args.optInt("offset",0);if(offset<0||offset>selected.size())throw new Exception("Pagination du catalogue invalide.");JSONArray page=new JSONArray();for(int i=offset;i<Math.min(offset+8,selected.size());i++)page.put(selected.get(i));
-        return new JSONObject().put("workspace_version",VERSION).put("browser",BrowserAutomation.capabilities()).put("scope","workspace_and_studio").put("transport","android_action").put("actions",page).put("total",selected.size()).put("next_offset",offset+8<selected.size()?offset+8:-1);
+        return new JSONObject().put("workspace_version",VERSION).put("background_preview_version",1).put("browser",BrowserAutomation.capabilities()).put("scope","workspace_and_studio").put("transport","android_action").put("actions",page).put("total",selected.size()).put("next_offset",offset+8<selected.size()?offset+8:-1);
     }
     private static void add(List<JSONObject> rows,String name,String description,String... fields)throws Exception{
         JSONObject properties=new JSONObject();JSONArray required=new JSONArray();

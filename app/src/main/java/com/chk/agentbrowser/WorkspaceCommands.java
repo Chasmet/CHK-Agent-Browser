@@ -64,7 +64,10 @@ public final class WorkspaceCommands {
             VideoEditorEngine.get().command(app,action,args,(ok,result)->finish(cb,ok,result));
             return;
         }
-        if(action.equals("files_open")){IO.execute(()->{try{FileFormats.detect(app,args.optString("path"));FileOpenRequests.open(app,args.optString("path"),cb);}catch(Exception ex){finish(cb,false,ex.getMessage());}});return;}
+        if(action.equals("files_open") || action.equals("files_inspect") || action.equals("files_render")
+                || (action.equals("files_preview") && !"text".equals(args.optString("view")))){
+            BackgroundFilePreview.run(app,action,args,cb);return;
+        }
         if(action.equals("files_import")){
             BrowserTransferManager.prepareUploads(app,args.optJSONArray("files"),AgentClient.get(app).deviceTokenForTransfers(),(ok,uris,message)->{
                 if(!ok){cb.finish(false,message);return;}
@@ -134,7 +137,7 @@ public final class WorkspaceCommands {
                 case "publication_list":
                 case "publication_cancel":
                     result=PublicationJobs.command(app,action,args);break;
-                case "workspace_status":result=new JSONObject().put("storage","private_phone").put("files",true).put("notes",true).put("video_editor",true).put("media_inspection",true).put("media_converter",MediaConverter.deviceSupported()).put("media_converter_min_sdk",24).put("workspace_version",WorkspaceCapabilities.VERSION).put("capabilities_action","files_capabilities").put("health",WorkspaceHealth.cached(app)).put("background_service",AgentService.state(app)).put("resumable_transfers",true).put("sha256_verification",true).put("transfer_chunk_bytes",WorkspaceTransfer.UPLOAD_CHUNK).put("export_chunk_bytes",WorkspaceTransfer.CHUNK).put("archives",true).put("document_creation","pdf,docx,xlsx,pptx,json,csv,txt").put("external_roots",ExternalFiles.grants(app)).put("local2",browserStatus).put("document_reader_version",3).put("pdf_cursor",true).put("direct_https_download",true).put("storage_audit",true).put("trash_review",true).put("max_export_chunk_bytes",WorkspaceTransfer.MAX_EXPORT_CHUNK).put("pdf_text_extraction",true).put("scanned_pdf_ocr",true).put("docx_text_extraction",true).put("xlsx_value_extraction",true).put("pptx_text_extraction",true).put("image_ocr",true).put("speech_to_text",true).put("audio_languages","fr,en").put("audio_local_only",true).put("trash",true).put("revision_guard",true).put("max_remote_file_bytes",TransferLimits.MAX_FILE_BYTES).put("max_local_file_bytes",WorkspaceStore.MAX_IMPORT).put("large_files_native_stream",true).put("max_file_bytes",TransferLimits.MAX_FILE_BYTES);break;
+                case "workspace_status":result=new JSONObject().put("storage","private_phone").put("files",true).put("background_preview_version",1).put("preview_sharing",AgentClient.get(app).isPreviewAllowed()).put("background_preview_actions","files_preview,files_render,files_inspect,files_open").put("notes",true).put("video_editor",true).put("media_inspection",true).put("media_converter",MediaConverter.deviceSupported()).put("media_converter_min_sdk",24).put("workspace_version",WorkspaceCapabilities.VERSION).put("capabilities_action","files_capabilities").put("health",WorkspaceHealth.cached(app)).put("background_service",AgentService.state(app)).put("resumable_transfers",true).put("sha256_verification",true).put("transfer_chunk_bytes",WorkspaceTransfer.UPLOAD_CHUNK).put("export_chunk_bytes",WorkspaceTransfer.CHUNK).put("archives",true).put("document_creation","pdf,docx,xlsx,pptx,json,csv,txt").put("external_roots",ExternalFiles.grants(app)).put("local2",browserStatus).put("document_reader_version",3).put("pdf_cursor",true).put("direct_https_download",true).put("storage_audit",true).put("trash_review",true).put("max_export_chunk_bytes",WorkspaceTransfer.MAX_EXPORT_CHUNK).put("pdf_text_extraction",true).put("scanned_pdf_ocr",true).put("docx_text_extraction",true).put("xlsx_value_extraction",true).put("pptx_text_extraction",true).put("image_ocr",true).put("speech_to_text",true).put("audio_languages","fr,en").put("audio_local_only",true).put("trash",true).put("revision_guard",true).put("max_remote_file_bytes",TransferLimits.MAX_FILE_BYTES).put("max_local_file_bytes",WorkspaceStore.MAX_IMPORT).put("large_files_native_stream",true).put("max_file_bytes",TransferLimits.MAX_FILE_BYTES);break;
                 case "document_read":result=DocumentReader.readFile(app,path,args.optInt("page",1),args.optInt("page_count",8),args.optInt("offset",0));break;
                 case "document_page":result=DocumentReader.pdfPreview(app,s.file(path),args.optInt("page",0));break;
                 case "media_model_status":result=MediaTranscriber.modelStatus(app);break;
@@ -169,7 +172,7 @@ public final class WorkspaceCommands {
                 case "files_read_bytes":result=s.readBytes(path,args.optLong("offset",0));break;
                 case "files_downloads":result=s.downloads();break;
                 case "files_import_download":result=new JSONObject().put("path",s.importDownload(args.getString("name"),path));break;
-                case "files_preview":JSONObject info=FileFormats.detect(app,path);result=info.optString("kind").equals("image")?s.preview(path):info.optString("format").equals("pdf")&&!args.optString("view").equals("text")?DocumentReader.pdfPreview(app,s.file(path),args.optInt("page",0)):UniversalFiles.preview(app,path,args);break;
+                case "files_preview":result=UniversalFiles.preview(app,path,args);break; // legacy text view only
                 case "files_move":s.move(path,args.getString("destination"));result=new JSONObject().put("path",args.getString("destination"));break;
                 case "files_trash":result=new JSONObject().put("trash_id",s.trash(path));break;
                 case "files_trash_list":result=WorkspaceTrash.legacy(s.trashEntries());break;

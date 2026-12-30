@@ -259,6 +259,11 @@ final class DirectMcpServer implements AutoCloseable {
     private static JSONArray tools() throws Exception {
         JSONArray all = new JSONArray();
         all.put(tool("browser_status", "Etat du serveur et du navigateur Android, sans Render.", new JSONObject()));
+        for (String action : new String[]{"files_render", "files_inspect"}) {
+            JSONObject schema = WorkspaceCapabilities.catalog(new JSONObject().put("query",action)).getJSONArray("actions").getJSONObject(0);
+            all.put(new JSONObject().put("name","browser_" + action).put("description",schema.getString("description"))
+                    .put("inputSchema",schema.getJSONObject("inputSchema")));
+        }
         all.put(tool("browser_tabs", "Liste les onglets CHK sur le téléphone.", new JSONObject()));
         all.put(tool("browser_read_page", "Lit la page HTML visible dans CHK.", new JSONObject()));
         all.put(tool("browser_open_url", "Ouvre une URL HTTPS publique dans CHK.",
@@ -281,6 +286,8 @@ final class DirectMcpServer implements AutoCloseable {
         if ("browser_status".equals(tool)) return result(runner.status().toString(), false);
         String action;
         switch (tool) {
+            case "browser_files_render": action = "files_render"; break;
+            case "browser_files_inspect": action = "files_inspect"; break;
             case "browser_tabs": action = "tabs"; break;
             case "browser_read_page": action = "read_page"; break;
             case "browser_open_url": action = "open_url"; break;
@@ -303,15 +310,26 @@ final class DirectMcpServer implements AutoCloseable {
         AtomicReference<String> text = new AtomicReference<>("Aucun résultat");
         AtomicBoolean success = new AtomicBoolean(false);
         AtomicBoolean valid = new AtomicBoolean(true);
-        runner.execute(action, a, (ok, message) -> {
+        runner.execute(action, a, new Reply() {
+            @Override public boolean isActive() { return valid.get(); }
+            @Override public void finish(boolean ok, String message) {
             if (!valid.compareAndSet(true, false)) return;
             success.set(ok);
             text.set(message == null ? "" : message);
             done.countDown();
+            }
         });
-        if (!done.await(18, TimeUnit.SECONDS)) {
+        if (!done.await(action.startsWith("files_") ? 120 : 18, TimeUnit.SECONDS)) {
             valid.set(false);
             return result("Délai dépassé : résultat non confirmé, ne pas relancer sans vérifier.", true);
+        }
+        if (success.get() && action.equals("files_render")) {
+            JSONObject metadata = new JSONObject(text.get());
+            Object jpeg = metadata.remove("jpeg_base64");
+            JSONObject response = result(metadata.toString(), false);
+            if (jpeg instanceof String) response.getJSONArray("content").put(new JSONObject()
+                    .put("type","image").put("mimeType","image/jpeg").put("data",jpeg));
+            return response;
         }
         return result(text.get(), !success.get());
     }

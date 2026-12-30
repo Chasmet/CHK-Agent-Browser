@@ -31,8 +31,8 @@ public final class Local3Client {
     private volatile boolean running, busy;
     private boolean pairing;
     boolean pairing() { return pairing; }
-    // Consumed on the main looper when an in-flight poll finishes.
-    private boolean reconnectRequested;
+    // A wake signal stays latched until the next poll actually starts.
+    private final SessionPowerPolicy.ResumeSignal resume = new SessionPowerPolicy.ResumeSignal();
     private volatile int generation, errors;
     private volatile String status="Désactivé";
     private volatile long lastContact, nextCapabilitySync, nextConsentSync;
@@ -160,7 +160,7 @@ public final class Local3Client {
         AgentTasks.recoverLocal3(app);
     }
     public void stop(){
-        running=false;generation++;lastContact=0;lastTaskResultMs=-1L;main.removeCallbacks(loop);
+        running=false;generation++;lastContact=0;lastTaskResultMs=-1L;resume.clear();main.removeCallbacks(loop);
         status="Désactivé";
     }
     public JSONObject snapshot() throws Exception{
@@ -181,12 +181,13 @@ public final class Local3Client {
             .put("last_outcome",lastOutcome).put("result_pending",!p.getString("outbox","").isEmpty());
     }
     public void reconnect(){
-        nextCapabilitySync=0;
+        final int session=generation;
         main.post(()->{
-            if(!enabled()||!paired())return;
+            if(session!=generation || !enabled() || !paired())return;
+            nextCapabilitySync=0;
+            resume.request();
             if(!running)start();
-            else if(busy){reconnectRequested=true;}
-            else {reconnectRequested=false;main.removeCallbacks(loop);main.post(loop);}
+            else if(!busy)schedule(session,1200L);
         });
     }
     static boolean validInvitation(String value){
@@ -230,7 +231,7 @@ public final class Local3Client {
             "browser_upload_status","browser_get_page_status","browser_verify_fields","browser_viewport_status","browser_full_page_scan","workflow_status",
             "local3_status","browser_inspect","browser_capture","browser_status","browser_read_page","browser_get_form","files_list",
             "files_read_text","files_read_bytes","files_transfer_read","files_stat","files_hash","files_catalog",
-            "files_downloads","files_preview","files_detect_format","files_capabilities",
+            "files_downloads","files_preview","files_render","files_inspect","files_detect_format","files_capabilities",
             "files_archive_list","files_archive_read","files_media_inspect",
             "document_read","document_page","media_info","media_frame","media_codecs",
             "workspace_status","notes_list","notes_read","notes_folders","video_editor_capabilities",
@@ -259,12 +260,19 @@ public final class Local3Client {
             .put("description","Contrôler CHK Android selon les autorisations persistantes du propriétaire"));
         return a;
     }
-    /** Exact protocol-2 manifest accepted by Universal Control 1.0.4.
-     * The two newer operations remain callable through the existing desktop tool.
-     * Never downgrade readOnly policies or alter the pairing/permissions.
-     */
+    /** Preserve all earlier tools if a strict server predates off-screen previews. */
+    static JSONArray previousCapabilities() throws Exception{
+        JSONArray previous=new JSONArray(),all=capabilities();
+        for(int i=0;i<all.length();i++){
+            JSONObject entry=all.getJSONObject(i);
+            String name=entry.getString("name");
+            if(!"files_render".equals(name) && !"files_inspect".equals(name))previous.put(entry);
+        }
+        return previous;
+    }
+    /** Exact protocol-2 manifest accepted by Universal Control 1.0.4. */
     static JSONArray compatibleCapabilities() throws Exception{
-        JSONArray compatible=new JSONArray(),all=capabilities();
+        JSONArray compatible=new JSONArray(),all=previousCapabilities();
         for(int i=0;i<all.length();i++){
             JSONObject entry=all.getJSONObject(i);String name=entry.getString("name");
             if(!name.equals("browser_download_file")&&!name.equals("browser_click_when_enabled")
@@ -276,21 +284,21 @@ public final class Local3Client {
         return compatible;
     }
     private void syncCapabilities(String id,String secret)throws Exception{
-        JSONArray manifest=capabilities();boolean compatible=false;
-        try{
-            request("PUT","/api/agent/"+id+"/capabilities",new JSONObject()
-                .put("capabilities",manifest).put("diagnostic",snapshot()),secret);
-        }catch(java.io.IOException e){
-            // Only a manifest rejection can trigger negotiation. Auth/network
-            // errors must remain visible, with no second state-changing request.
-            if(!"HTTP 400".equals(e.getMessage()))throw e;
-            manifest=compatibleCapabilities();
-            request("PUT","/api/agent/"+id+"/capabilities",new JSONObject()
-                .put("capabilities",manifest).put("diagnostic",snapshot()),secret);
-            compatible=true;
+        JSONArray manifest=capabilities();
+        for(int attempt=0;;attempt++){
+            try{
+                request("PUT","/api/agent/"+id+"/capabilities",new JSONObject()
+                    .put("capabilities",manifest).put("diagnostic",snapshot()),secret);
+                capabilityStatus="Synchronisés · "+manifest.length()+" outils"+
+                    (attempt==0?"":attempt==1?" · compatibilité sans aperçu hors écran direct":" · compatibilité serveur 1.0.4");
+                return;
+            }catch(java.io.IOException e){
+                // Only negotiate after a definite manifest rejection. Never repeat
+                // onboarding, a command, or requests interrupted by auth/network errors.
+                if(!"HTTP 400".equals(e.getMessage()) || attempt>=2)throw e;
+                manifest=attempt==0?previousCapabilities():compatibleCapabilities();
+            }
         }
-        capabilityStatus="Synchronisés · "+manifest.length()+" outils"+
-            (compatible?" · compatibilité serveur 1.0.4 (opérations avancées via desktop)":"");
     }
     private JSONObject request(String method,String route,JSONObject payload,String secret)throws Exception{
         String base=serverUrl();
@@ -375,8 +383,7 @@ public final class Local3Client {
     private void schedule(int session,long delay){
         main.post(()->{
             if(session==generation&&running&&enabled()){
-                long effectiveDelay=reconnectRequested?0L:delay;
-                reconnectRequested=false;
+                long effectiveDelay=resume.nextDelay(android.os.SystemClock.elapsedRealtime(),delay);
                 main.removeCallbacks(loop);main.postDelayed(loop,effectiveDelay);
             }
         });
@@ -389,6 +396,7 @@ public final class Local3Client {
     }
     private void poll(){
         if(!running||!enabled()||!paired()||busy)return;
+        resume.dispatched(android.os.SystemClock.elapsedRealtime());
         busy=true;
         final int session=generation, idLength=p.getString("app_id","").length();
         final String id=p.getString("app_id",""),secret=p.getString("secret","");

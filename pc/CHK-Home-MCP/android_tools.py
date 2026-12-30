@@ -1,7 +1,7 @@
 """Specialized Android tools, preserving the existing android_action transport."""
 from __future__ import annotations
 
-FILES = {op: "files_" + op for op in ("stat", "hash", "self_test", "list", "catalog", "mkdir", "write_text", "edit_text", "read_text", "copy", "move", "trash", "trash_list", "restore", "zip", "unzip", "preview", "external", "download", "audit", "trash_manage")}
+FILES = {op: "files_" + op for op in ("stat", "hash", "self_test", "list", "catalog", "mkdir", "write_text", "edit_text", "read_text", "copy", "move", "trash", "trash_list", "restore", "zip", "unzip", "preview", "render", "inspect", "open", "verify", "external", "download", "audit", "trash_manage")}
 MEDIA = {op: op for op in ("media_info", "media_frame", "media_codecs", "media_model_status", "media_transcribe", "video_editor_project_read", "video_editor_project_save", "video_editor_project_list", "video_editor_project_new", "video_editor_project_open", "video_editor_export", "video_editor_status", "video_editor_wait", "video_editor_verify_output", "video_editor_cancel", "video_editor_capabilities", "video_editor_project_import", "video_editor_timeline", "video_editor_history", "video_editor_queue_add", "video_editor_queue_status", "video_editor_queue_pause", "video_editor_queue_resume", "document_read", "document_page")}
 TRANSFERS = {op: "files_transfer_" + op for op in ("begin", "write", "read", "status", "commit", "abort")}
 
@@ -52,9 +52,13 @@ def catalog() -> list[dict]:
     return [
         tool("android_capabilities", "Catalogue réel et versionné des actions de l'APK Android, paginé. À consulter avant une action nouvelle.",
              dict(offset=integer, query=string())),
-        tool("android_files", "Fichiers Android, ZIP et dossiers SAF autorisés. download (HTTPS vers workspace_path) ou audit avec command=start/status/cancel et id stable. trash_manage avec command=inspect puis review et snapshot pour confirmation locale. Pour les PDF, réutiliser next_offset jusqu’à -1. Consulter android_capabilities.",
+        tool("android_files", "Aperçus Android hors écran. render renvoie image et mesures, inspect contrôle le contenu et le SHA-256, open accepte background=true. GLB en degrés, animation à partir de 0, temps en secondes. Page dès 1 avec render. Fichiers Android, ZIP et dossiers SAF autorisés. download (HTTPS vers workspace_path) ou audit avec command=start/status/cancel et id stable. trash_manage avec command=inspect puis review et snapshot pour confirmation locale. Pour les PDF, réutiliser next_offset jusqu’à -1. Consulter android_capabilities.",
              dict(operation=enum(FILES), path=path, destination=path, text=string(), expected_sha256=string(), overwrite={"type": "boolean"},
                   id=string(), query=string(), offset=integer, folder=path, category=string(), sort=string(),
+                  width=integer, height=integer, expected_size=integer, compute_sha256={"type": "boolean"},
+                  background={"type": "boolean"}, metadata_only={"type": "boolean"},
+                  time_s={"type": "number"}, yaw={"type": "number"}, pitch={"type": "number"}, zoom={"type": "number"},
+                  animation_index=integer, test_animation={"type": "boolean"},
                   command=enum(("start", "status", "cancel", "inspect", "review")),
                   url=string("Lien HTTPS direct public, sans session privée."), workspace_path=path,
                   sha256=string(), size=integer, min_bytes=integer, duplicates={"type": "boolean"},

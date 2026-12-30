@@ -25,7 +25,7 @@ import static org.junit.Assert.*;
 public final class Local2RecoveryIntegrationTest {
     private final Instrumentation instrument=InstrumentationRegistry.getInstrumentation();
     private Context app;
-    private SettingsActivity screen;
+    private android.app.Activity screen;
     private Map<String,?> renderBefore,localBefore,healthBefore;
     private SharedPreferences render,local,health;
     @Before public void setup(){
@@ -144,6 +144,74 @@ public final class Local2RecoveryIntegrationTest {
         }
     }
 
+    private JSONObject backgroundCall(String action,JSONObject args)throws Exception{
+        java.util.concurrent.CountDownLatch received=new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.atomic.AtomicReference<String> reply=new java.util.concurrent.atomic.AtomicReference<>();
+        AgentClient.get(app).executeLocal2("android_action",new JSONObject().put("action",action).put("args",args),
+            (ok,text)->{if(ok)reply.set(text);received.countDown();});
+        assertTrue("No background reply",received.await(15,java.util.concurrent.TimeUnit.SECONDS));
+        assertNotNull("Background action failed: "+action, reply.get());
+        return new JSONObject(reply.get());
+    }
+    private void verifyFileRead()throws Exception{
+        WorkspaceStore store=new WorkspaceStore(app);
+        String id="recovery-"+java.util.UUID.randomUUID(),path=id+".txt";
+        store.writeText(path,id,false);
+        try{
+            assertEquals(id,backgroundCall("files_read_text",new JSONObject().put("path",path)).getString("text"));
+        }finally{store.file(path).delete();}
+    }
+
+    private void awaitAndroidSettings()throws Exception{
+        for(int i=0;i<80;i++){
+            android.view.accessibility.AccessibilityNodeInfo active=instrument.getUiAutomation().getRootInActiveWindow();
+            if(active!=null){
+                String pkg=String.valueOf(active.getPackageName());
+                active.recycle();
+                if("com.android.settings".equals(pkg))return;
+            }
+            Thread.sleep(50L);
+        }
+        fail("Android Settings is not in the foreground");
+    }
+
+    @Test public void emulatorReadsFileWhileAndroidSettingsIsActive()throws Exception{
+        String hardware=android.os.Build.HARDWARE;
+        Assume.assumeTrue("ranchu".equals(hardware) || "goldfish".equals(hardware));
+        render.edit().putBoolean("autonomous_mode",true).putBoolean("eco_mode",true).commit();
+        local.edit().putBoolean("enabled",true).putString("url","").commit();
+        screen=instrument.startActivitySync(new Intent(app,MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        JSONObject before=awaitForeground(true);
+        assertTrue(before.getBoolean("browser_attached"));
+        final int epoch=Local2Client.get(app).sessionGeneration();
+        Intent settings=new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+            android.net.Uri.parse("package:"+app.getPackageName()));
+        // Some minimal emulator images omit the Android Settings app.
+        java.util.concurrent.atomic.AtomicBoolean settingsAvailable=new java.util.concurrent.atomic.AtomicBoolean(true);
+        instrument.runOnMainSync(()->{
+            try{screen.startActivity(settings);}
+            catch(android.content.ActivityNotFoundException absent){settingsAvailable.set(false);}
+        });
+        Assume.assumeTrue("Settings app absent from emulator",settingsAvailable.get());
+        try{
+            for(int i=0;i<100 && AgentService.state(app).getBoolean("browser_attached");i++)Thread.sleep(50L);
+            assertFalse(AgentService.state(app).getBoolean("browser_attached"));
+            awaitAndroidSettings();
+            verifyFileRead();
+            JSONObject state=backgroundCall("workspace_status",new JSONObject()).getJSONObject("background_service");
+            assertTrue(state.getBoolean("foreground"));
+            assertTrue(state.getBoolean("interactive"));
+            assertFalse(state.getBoolean("browser_attached"));
+            assertTrue(state.getInt("browser_detached_commands")>before.getInt("browser_detached_commands"));
+            awaitAndroidSettings();
+        }finally{
+            emulatorPowerKey("KEYCODE_BACK");
+        }
+        for(int i=0;i<100 && !AgentService.state(app).getBoolean("browser_attached");i++)Thread.sleep(50L);
+        assertTrue(AgentService.state(app).getBoolean("browser_attached"));
+        assertEquals(epoch,Local2Client.get(app).sessionGeneration());
+    }
+
     @Test public void emulatorRunsWorkspaceCommandWithDisplayOff() throws Exception {
         String hardware=android.os.Build.HARDWARE;
         Assume.assumeTrue("ranchu".equals(hardware) || "goldfish".equals(hardware));
@@ -160,6 +228,7 @@ public final class Local2RecoveryIntegrationTest {
             emulatorPowerKey("KEYCODE_SLEEP");
             for(int i=0;i<60 && power.isInteractive();i++)Thread.sleep(50L);
             assertFalse("Emulator display still interactive",power.isInteractive());
+            verifyFileRead();
             java.util.concurrent.CountDownLatch received=new java.util.concurrent.CountDownLatch(1);
             java.util.concurrent.atomic.AtomicReference<String> reply=new java.util.concurrent.atomic.AtomicReference<>();
             JSONObject cmd=new JSONObject().put("action","workspace_status").put("args",new JSONObject());
@@ -182,6 +251,10 @@ public final class Local2RecoveryIntegrationTest {
             emulatorPowerKey("KEYCODE_WAKEUP");
             for(int i=0;i<60 && !power.isInteractive();i++)Thread.sleep(50L);
         }
+        for(int i=0;i<60 && AgentService.state(app).getInt("screen_on_events")==before.getInt("screen_on_events");i++)
+            Thread.sleep(50L);
+        assertTrue(AgentService.state(app).getInt("screen_on_events")>before.getInt("screen_on_events"));
+        verifyFileRead();
     }
 
     @Test public void rapidStopRecoveryBacksOffInsteadOfCreatingAnImmediateLoop(){

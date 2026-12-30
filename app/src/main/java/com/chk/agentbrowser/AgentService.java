@@ -63,6 +63,12 @@ public final class AgentService extends Service implements AgentClient.IncomingL
             .put("rapid_stops",p.getInt("rapid_stops",0))
             .put("eco_mode",AgentClient.get(c).isEcoMode())
             .put("cpu_lock_held",service!=null && service.sessionLock!=null && service.sessionLock.isHeld())
+            .put("browser_attached",AgentClient.get(c).browserAttached())
+            .put("browser_detached_commands",service==null?0:service.detachedCommands)
+            .put("screen_on_events",service==null?0:service.screenOnEvents)
+            .put("recovery_requests",service==null?0:service.recoveryRequests)
+            .put("last_recovery_reason",service==null?"":service.lastRecoveryReason)
+            .put("last_recovery_request_ms",service==null?0L:service.lastRecoveryRequest)
             .put("screen_off_commands",service==null?0:service.screenOffCommands)
             .put("last_screen_off_command_ms",service==null?0L:service.lastScreenOffCommand);
             PowerManager power=(PowerManager)c.getSystemService(POWER_SERVICE);
@@ -88,9 +94,36 @@ public final class AgentService extends Service implements AgentClient.IncomingL
         if(client.isEnabled()&&!client.isDirectMode()&&!client.serviceModeRunning())client.startServiceMode(this);
         refreshNotification();
     }
+    private volatile int recoveryRequests, screenOnEvents, detachedCommands;
+    private volatile String lastRecoveryReason="";
+    private volatile long lastRecoveryRequest;
+    // MainActivity attach/detach covers app switches without querying other apps.
+    static void browserChanged(boolean attached){
+        AgentService live=instance;
+        if(live!=null)live.recoverChannels(attached?"retour navigateur":"navigateur en pause", true);
+    }
+    private void recoverChannels(String reason, boolean staleOnly){
+        // Callbacks posted by an older service cannot re-enable a stopped session.
+        if(instance!=this || !foregroundReady || deliberateStop)return;
+        AgentClient relay=AgentClient.get(this);
+        Local2Client local=Local2Client.get(this);
+        Local3Client third=Local3Client.get(this);
+        boolean wakeRelay=relay.isEnabled() && !relay.isDirectMode() && (!staleOnly || !relay.relayConnected());
+        boolean wakeLocal=local.enabled() && !local.url().isEmpty() && (!staleOnly || !local.connected());
+        boolean wakeThird=third.enabled() && third.paired() && (!staleOnly || "reconnecting".equals(third.connectionState()));
+        if(!wakeRelay && !wakeLocal && !wakeThird)return;
+        lastRecoveryReason=reason;
+        lastRecoveryRequest=System.currentTimeMillis();
+        recoveryRequests++;
+        if(wakeRelay){
+            if(!relay.serviceModeRunning())relay.startServiceMode(this);
+            else relay.reconnect();
+        }
+        if(wakeLocal)local.reconnect();
+        if(wakeThird)third.reconnect();
+    }
     private void networkChanged(){
-        AgentClient.get(this).reconnect();
-        if(foregroundReady){Local2Client.get(this).reconnect();Local3Client.get(this).reconnect();}
+        main.post(()->recoverChannels("réseau",false));
     }
     private PowerManager.WakeLock sessionLock;
     private boolean observingPower;
@@ -104,10 +137,13 @@ public final class AgentService extends Service implements AgentClient.IncomingL
             PowerManager power=(PowerManager)getSystemService(POWER_SERVICE);
             maintainSessionLock();
             // Idle maintenance windows can arrive with no change of network.
-            if(Intent.ACTION_SCREEN_ON.equals(action)
-                    || (PowerManager.ACTION_DEVICE_IDLE_MODE_CHANGED.equals(action) && !power.isDeviceIdleMode())
-                    || (PowerManager.ACTION_POWER_SAVE_MODE_CHANGED.equals(action) && !power.isPowerSaveMode())){
-                networkChanged();
+            if(Intent.ACTION_SCREEN_ON.equals(action)){
+                screenOnEvents++;
+                recoverChannels("écran rallumé",false);
+            }else if(PowerManager.ACTION_DEVICE_IDLE_MODE_CHANGED.equals(action) && !power.isDeviceIdleMode()){
+                recoverChannels("sortie de veille",false);
+            }else if(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED.equals(action) && !power.isPowerSaveMode()){
+                recoverChannels("fin du mode économie",false);
             }
         }
     };
@@ -124,6 +160,7 @@ public final class AgentService extends Service implements AgentClient.IncomingL
     private void recordCommand(){
         if(instance!=this || !foregroundReady || deliberateStop)return;
         lastCommand=SystemClock.elapsedRealtime();
+        if(!AgentClient.get(this).browserAttached())detachedCommands++;
         PowerManager power=(PowerManager)getSystemService(POWER_SERVICE);
         if(power!=null && !power.isInteractive()){
             screenOffCommands++;
@@ -218,12 +255,24 @@ public final class AgentService extends Service implements AgentClient.IncomingL
         }
         connectivity=(ConnectivityManager)getSystemService(CONNECTIVITY_SERVICE);
         networkCallback=new ConnectivityManager.NetworkCallback(){
+            private Network blockedNetwork;
+            @Override public void onBlockedStatusChanged(Network network,boolean blocked){
+                // Android 10+ can restore access to the same network after Doze
+                // without another onAvailable or capability change.
+                if(blocked)blockedNetwork=network;
+                else if(network.equals(blockedNetwork)){
+                    blockedNetwork=null;
+                    main.post(()->recoverChannels("accès réseau rétabli",false));
+                }
+            }
             @Override public void onAvailable(Network network){
                 AgentLog.add(AgentService.this,"réseau","connexion disponible");
                 networkChanged();
                 refreshNotification();
             }
             @Override public void onLost(Network network){
+                if(network.equals(blockedNetwork))blockedNetwork=null;
+                networkSignature="";
                 AgentLog.add(AgentService.this,"réseau","connexion perdue");
                 refreshNotification();
             }

@@ -3,6 +3,29 @@ package com.chk.agentbrowser;
 /** Elapsed time only. Commands, never heartbeats, start a short burst of faster polling. */
 final class SessionPowerPolicy {
     private SessionPowerPolicy() {}
+    /**
+     * Confined to each transport's main handler. A network or wake signal may
+     * arrive while an old request is still in flight, or just before its
+     * completion posts the next delay. Only starting a new poll consumes it.
+     * This carries no command, never clears error counters or retries an action.
+     */
+    static final class ResumeSignal {
+        private boolean pending;
+        private long lastDispatch = -1;
+        void request() { pending = true; }
+        void clear() { pending = false; lastDispatch = -1; }
+        long nextDelay(long now, long normal) {
+            if (!pending) return normal;
+            long wait = lastDispatch < 0 || lastDispatch > now ? 0
+                : Math.max(0L, 1200L - (now - lastDispatch));
+            return Math.min(normal, wait);
+        }
+        void dispatched(long now) {
+            if (pending) lastDispatch = now;
+            pending = false;
+        }
+    }
+
     static boolean recent(long last, long now) {
         return last >= 0 && last <= now && now - last < 120_000L;
     }

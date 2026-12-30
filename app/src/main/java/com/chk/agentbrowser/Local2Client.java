@@ -26,7 +26,8 @@ public final class Local2Client {
     private volatile String verifiedAddress = "", bridgeAddress = "";
     private final java.util.concurrent.atomic.AtomicBoolean pollBusy=new java.util.concurrent.atomic.AtomicBoolean();
     private volatile boolean forceHandshake=true;
-    private volatile long successes,failures,lastLatency=-1,lastReconnect;
+    private volatile long successes,failures,lastLatency=-1;
+    private final SessionPowerPolicy.ResumeSignal resume = new SessionPowerPolicy.ResumeSignal();
     private volatile String lastRequest="aucun",lastFailure="",lastCommand="aucune dans cette session";
     private volatile int consecutiveFailures;
     private final java.util.concurrent.atomic.AtomicBoolean commandInFlight = new java.util.concurrent.atomic.AtomicBoolean(false);
@@ -143,6 +144,7 @@ public final class Local2Client {
     }
     public void stop() {
         running = false;
+        resume.clear();
         lastPoll = 0;
         generation++;
         verifiedAddress="";bridgeAddress="";forceHandshake=true;
@@ -153,22 +155,25 @@ public final class Local2Client {
     }
     /** Wake only the Local 2 channel. Never invalidates a running command or replays an action. */
     public void reconnect(){
+        final int session=generation;
         main.post(()->{
-            if(!enabled())return;
-            long now=android.os.SystemClock.elapsedRealtime();if(now-lastReconnect<1200L)return;
-            lastReconnect=now;
+            if(session!=generation || !enabled() || url().isEmpty())return;
+            resume.request();
             // Network changes wake the existing verified route; they do not force
             // another initialize request or erase the failure backoff.
             if(verifiedAddress.isEmpty())forceHandshake=true;
             if(!running)start();
-            else scheduleNext(generation,0);
+            else if (!pollBusy.get() && !commandInFlight.get()) scheduleNext(session,1200L);
         });
     }
     public void disable(){preferences.edit().putBoolean("enabled",false).apply();stop();
         main.post(()->AgentClient.get(app).closeRetainedBrowserIfIdle());}
     private void scheduleNext(int session,long delay){
         main.post(()->{if(session==generation&&running&&enabled()){
-            main.removeCallbacks(loop);main.postDelayed(loop,delay);
+            // Never busy-loop while a command owns this channel.
+            long wait = commandInFlight.get() || pollBusy.get() ? delay
+                : resume.nextDelay(android.os.SystemClock.elapsedRealtime(),delay);
+            main.removeCallbacks(loop);main.postDelayed(loop,wait);
         }});
     }
     private JSONObject request(String address,String method,JSONObject parameters)throws Exception{
@@ -225,6 +230,7 @@ public final class Local2Client {
         if(commandInFlight.get()||!pollBusy.compareAndSet(false,true)){
             scheduleNext(generation,1200L);return;
         }
+        resume.dispatched(android.os.SystemClock.elapsedRealtime());
         final int session = generation;
         final String address = url();
         worker.execute(() -> {

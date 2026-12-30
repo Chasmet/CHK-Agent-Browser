@@ -18,6 +18,27 @@ public final class SessionPowerChecks {
         check(SessionPowerPolicy.leaseMs(true, true, false, 42, 30041) == 1);
         check(SessionPowerPolicy.leaseMs(true, true, false, 42, 30042) == 0);
         check(SessionPowerPolicy.leaseMs(true, true, false, 42, 1) == 0);
-        System.out.println("PASS: screen-off polling window, bounded CPU leases, eco and stop (13 checks)");
+        SessionPowerPolicy.ResumeSignal wake = new SessionPowerPolicy.ResumeSignal();
+        check(wake.nextDelay(0, 45000) == 45000);
+        wake.request();
+        check(wake.nextDelay(0, 45000) == 0);
+        // An older poll finishes and overwrites the scheduler. No new poll
+        // has started yet, so the wake-up is still pending.
+        check(wake.nextDelay(300, 24000) == 0);
+        wake.dispatched(300);
+        check(wake.nextDelay(350, 24000) == 24000);
+        wake.request();
+        wake.request();
+        check(wake.nextDelay(400, 45000) == 1100);
+        check(wake.nextDelay(400, 200) == 200);
+        check(wake.nextDelay(1500, 45000) == 0);
+        wake.dispatched(1500);
+        check(wake.nextDelay(1501, 45000) == 45000);
+        wake.request();
+        wake.clear();
+        check(wake.nextDelay(1550, 45000) == 45000);
+        wake.request();
+        check(wake.nextDelay(1550, 45000) == 0);
+        System.out.println("PASS: bounded CPU leases, eco, stop and reconnect races (23 checks)");
     }
 }
