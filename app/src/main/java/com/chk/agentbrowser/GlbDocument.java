@@ -23,7 +23,7 @@ import java.nio.charset.StandardCharsets;
 /** Bounded, read-only GLB input. No remote URL or external glTF resource is ever fetched. */
 final class GlbDocument implements AutoCloseable {
     static final long MAX_BYTES = 128L * 1024 * 1024;
-    private static final int MAX_JSON_BYTES = 8 * 1024 * 1024;
+    static final int MAX_JSON_BYTES = 8 * 1024 * 1024;
     final String name;
     final long size;
     ByteBuffer content;
@@ -101,31 +101,20 @@ final class GlbDocument implements AutoCloseable {
         try (FileInputStream input = new FileInputStream(file)) {
             data = input.getChannel().map(FileChannel.MapMode.READ_ONLY, 0, length);
         }
-        byte[] normalizedJson = validate(data, length);
-        if (normalizedJson != null) {
-            // cgltf 1.75 preserves JSON slash escapes in strings, including image MIME types.
-            // Repair only the native input copy; keep the original file and all GLB offsets.
-            ByteBuffer normalized = ByteBuffer.allocateDirect((int) length);
-            ByteBuffer source = data.duplicate();
-            source.position(0);
-            source.limit((int) length);
-            normalized.put(source);
-            normalized.position(20); // GLB header (12) plus first chunk header (8).
-            normalized.put(normalizedJson);
-            data = normalized;
-        }
+        data = prepare(data, length);
         data.position(0);
         if (name == null || name.trim().isEmpty()) name = "Modèle GLB";
         return new GlbDocument(name, length, data, temporary);
     }
 
-    private static byte[] validate(ByteBuffer bytes, long length) throws IOException, JSONException {
+    private static ByteBuffer prepare(ByteBuffer bytes, long length) throws IOException, JSONException {
         ByteBuffer data = bytes.duplicate().order(ByteOrder.LITTLE_ENDIAN);
         if (data.getInt(0) != 0x46546c67) throw new IOException("Ce fichier n’est pas un GLB valide (signature glTF absente).");
         if (data.getInt(4) != 2) throw new IOException("Seuls les modèles GLB glTF 2.0 sont pris en charge.");
         if ((data.getInt(8) & 0xffffffffL) != length) throw new IOException("Le fichier GLB est tronqué ou sa taille est incorrecte.");
         int position = 12;
         int chunks = 0;
+        int binaryStart = -1;
         long binaryLength = -1;
         JSONObject document = null;
         byte[] json = null;
@@ -152,6 +141,7 @@ final class GlbDocument implements AutoCloseable {
             if (type == 0x004e4942) {
                 if (binaryLength >= 0) throw new IOException("Le GLB contient plusieurs blocs binaires.");
                 binaryLength = chunkLength;
+                binaryStart = position + 8;
             }
             position = (int) end;
             chunks++;
@@ -164,7 +154,21 @@ final class GlbDocument implements AutoCloseable {
         checkEmbedded(document.optJSONArray("buffers"));
         checkEmbedded(document.optJSONArray("images"));
         checkBufferRanges(document, binaryLength);
-        return normalizeEscapedSlashes(json) ? json : null;
+        ByteBuffer prepared = GlbWebp.prepare(data, document, binaryStart, (int) binaryLength);
+        if (prepared != null) return prepared;
+        if (normalizeEscapedSlashes(json)) {
+            // cgltf 1.75 preserves JSON slash escapes in strings, including image MIME types.
+            // Repair only the native input copy; keep the original file and all GLB offsets.
+            ByteBuffer normalized = ByteBuffer.allocateDirect((int) length);
+            ByteBuffer source = data.duplicate();
+            source.position(0);
+            source.limit((int) length);
+            normalized.put(source);
+            normalized.position(20); // GLB header (12) plus first chunk header (8).
+            normalized.put(json);
+            data = normalized;
+        }
+        return data;
     }
 
     /** JSON permits \\/ as /. Preserve every other escape and the original chunk length. */

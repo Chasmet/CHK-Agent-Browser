@@ -1,3 +1,9 @@
+# Lecteur GLB de Fichiers et aperçus 3D
+
+- Correction des créatures invisibles dont la texture WebP est aussi un masque de transparence. Le lecteur et le moteur hors écran préparent la texture localement, sans toucher au GLB enregistré.
+- Vérification de l’image de la surface 3D avant de confirmer l’affichage. Une surface uniforme déclenche de nouveaux essais, puis un message d’erreur si elle reste vide.
+- Tests sur un GLB animé combinant compression Meshopt, texture WebP obligatoire et masque de transparence. Vérification des couleurs, du mouvement et de l’intégrité du fichier.
+
 # Modèles 3D compressés Meshopt
 
 - Compatibilité des GLB EXT_meshopt_compression produits par Sync 3D, y compris les créatures des chapitres 4 et 6. Le lecteur prend en compte les tampons virtuels réservés à la décompression.

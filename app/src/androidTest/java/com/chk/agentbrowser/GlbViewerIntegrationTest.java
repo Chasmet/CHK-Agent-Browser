@@ -690,6 +690,7 @@ public final class GlbViewerIntegrationTest {
     private static final class Pixels {
         final int width;
         final int height, center, topLeft, topRight, bottomLeft, bottomRight;
+        final int modelCenter;
         int red, green, samples;
         final int[] minRGB = {255,255,255}, maxRGB = {0,0,0};
         final java.util.Map<Integer,Integer> colors = new java.util.HashMap<>();
@@ -720,6 +721,8 @@ public final class GlbViewerIntegrationTest {
                     }
                 }
             }
+            // The test quad moves horizontally, so the transparent cutout follows its centroid.
+            modelCenter = image.getPixel((int) centerX(), height / 2);
         }
         double centerX() { return sumX / (double) Math.max(1, red + green); }
         JSONObject stats() throws Exception {
@@ -739,19 +742,22 @@ public final class GlbViewerIntegrationTest {
         private static String hex(int color) { return String.format(java.util.Locale.ROOT,"#%08X",color); }
     }
 
-    /** A complete glTF 2.0 binary, including all geometry, PNG bytes and animation buffers. */
     /** Lossless Meshopt encoding of the fixture's positions, indices and animation keys.
      * Generated with meshoptimizer 0.20, then embedded in the physical BIN chunk.
      * The decoded buffer has no URI and its original accessors must use Meshopt. */
     private static byte[] meshoptGlb(String defect) throws Exception {
-        byte[] source = texturedAnimatedGlb();
+        return meshoptGlb(defect, false);
+    }
+
+    private static byte[] meshoptGlb(String defect, boolean webp) throws Exception {
+        byte[] source = texturedGlb(true, webp);
         ByteBuffer in = ByteBuffer.wrap(source).order(java.nio.ByteOrder.LITTLE_ENDIAN);
         int jsonLength = in.getInt(12);
         JSONObject model = new JSONObject(new String(source, 20, jsonLength, StandardCharsets.UTF_8).trim());
         JSONArray buffers = model.getJSONArray("buffers");
         int binaryLength = in.getInt(20 + jsonLength);
         byte[] bin = java.util.Arrays.copyOfRange(source, 28 + jsonLength, 28 + jsonLength + binaryLength);
-        // Keep the remaining attributes and PNG intact but poison the original
+        // Keep the remaining attributes and image intact but poison the original
         // position and translation data so only the compressed streams can work.
         java.util.Arrays.fill(bin, 0, 48, (byte) 0);
         java.util.Arrays.fill(bin, 128, 140, (byte) 0);
@@ -759,7 +765,9 @@ public final class GlbViewerIntegrationTest {
         ByteArrayOutputStream data = new ByteArrayOutputStream();
         data.write(bin);
         model.getJSONArray("extensionsUsed").put("EXT_meshopt_compression");
-        model.put("extensionsRequired", new JSONArray().put("EXT_meshopt_compression"));
+        JSONArray required = model.optJSONArray("extensionsRequired");
+        if (required == null) required = new JSONArray();
+        model.put("extensionsRequired", required.put("EXT_meshopt_compression"));
         buffers.put(new JSONObject().put("byteLength", 96)
                 .put("extensions", new JSONObject().put("EXT_meshopt_compression", new JSONObject().put("fallback", true))));
         JSONArray views = model.getJSONArray("bufferViews");
@@ -842,11 +850,111 @@ public final class GlbViewerIntegrationTest {
         } finally { file.delete(); }
     }
 
+    private static void assertMaskedTexture(Pixels pixels) {
+        assertTexture(pixels);
+        int hole = pixels.modelCenter, background = pixels.topLeft;
+        // The hole must show the actual clear color, including after JPEG compression.
+        assertTrue("Center of the moving mask must show the background: "
+                + Pixels.hex(hole) + " vs " + Pixels.hex(background),
+                Math.abs(Color.red(hole) - Color.red(background)) < 20
+                && Math.abs(Color.green(hole) - Color.green(background)) < 20
+                && Math.abs(Color.blue(hole) - Color.blue(background)) < 20);
+    }
+
+    @Test public void fileTapShowsMeshoptWithRequiredWebpMaskOnSurface() throws Exception {
+        WorkspaceStore store = new WorkspaceStore(app);
+        String path = "glb-webp-" + UUID.randomUUID() + ".glb";
+        File file = store.file(path);
+        GlbViewerActivity viewer = null;
+        try {
+            write(file, meshoptGlb("", true));
+            String original = WorkspaceTransfer.hash(file);
+            viewer = openThroughFileReader(path);
+            awaitReady(viewer);
+            GlbViewerActivity opened = viewer;
+            instrumentation.runOnMainSync(() -> assertEquals(1, opened.getAnimationCount()));
+            assertMaskedTexture(capturePixels(viewer));
+            close(viewer);
+            viewer = null;
+            assertEquals(original, WorkspaceTransfer.hash(file));
+        } finally {
+            if (viewer != null) close(viewer);
+            file.delete();
+        }
+    }
+
+    @Test public void meshoptWebpMaskSurvivesConversionAndMovesOffscreen() throws Exception {
+        File file = File.createTempFile("glb-webp-", ".glb", app.getCacheDir());
+        try {
+            write(file, meshoptGlb("", true));
+            String original = WorkspaceTransfer.hash(file);
+            try (GlbDocument document = GlbDocument.readLocal(file)) {
+                ByteBuffer data = document.content.duplicate().order(java.nio.ByteOrder.LITTLE_ENDIAN);
+                assertEquals(data.limit(), data.getInt(8));
+                byte[] json = new byte[data.getInt(12)];
+                data.position(20);
+                data.get(json);
+                JSONObject model = new JSONObject(new String(json, StandardCharsets.UTF_8).trim());
+                assertFalse("The native loader must not require WebP", model.toString().contains("EXT_texture_webp"));
+                assertEquals("MASK", model.getJSONArray("materials").getJSONObject(0).getString("alphaMode"));
+                int source = model.getJSONArray("textures").getJSONObject(0).getInt("source");
+                JSONObject image = model.getJSONArray("images").getJSONObject(source);
+                assertEquals("image/png", image.getString("mimeType"));
+                JSONObject view = model.getJSONArray("bufferViews").getJSONObject(image.getInt("bufferView"));
+                assertEquals(0, view.getInt("buffer"));
+                byte[] png = new byte[view.getInt("byteLength")];
+                data.position(28 + json.length + view.optInt("byteOffset", 0));
+                data.get(png);
+                assertEquals(0x89504e47, ByteBuffer.wrap(png).getInt());
+                Bitmap decoded = BitmapFactory.decodeByteArray(png, 0, png.length);
+                assertNotNull(decoded);
+                try {
+                    assertEquals(0, Color.alpha(decoded.getPixel(decoded.getWidth()/2, decoded.getHeight()/2)));
+                    assertEquals(255, Color.alpha(decoded.getPixel(0, 0)));
+                } finally { decoded.recycle(); }
+            }
+            JSONObject args = new JSONObject().put("width", 384).put("height", 320).put("test_animation", true);
+            JSONObject first = GlbOffscreen.render(app, file, args);
+            assertTrue(first.getBoolean("animation_verified"));
+            Pixels left = offscreenProof(first, "meshopt-webp-0");
+            assertMaskedTexture(left);
+            JSONObject next = GlbOffscreen.render(app, file, args.put("test_animation", false).put("time_s", 1));
+            Pixels right = offscreenProof(next, "meshopt-webp-1");
+            assertMaskedTexture(right);
+            assertTrue("Moving texture must shift between frames", right.centerX() > left.centerX() + 20);
+            assertEquals(original, WorkspaceTransfer.hash(file));
+        } finally { file.delete(); }
+    }
+
+    @Test public void corruptRequiredWebpIsRejectedWithoutChangingSource() throws Exception {
+        File file = File.createTempFile("glb-bad-webp-", ".glb", app.getCacheDir());
+        try {
+            byte[] glb = texturedGlb(true, true);
+            int jsonLength = ByteBuffer.wrap(glb).order(java.nio.ByteOrder.LITTLE_ENDIAN).getInt(12);
+            JSONObject model = new JSONObject(new String(glb, 20, jsonLength, StandardCharsets.UTF_8).trim());
+            JSONObject image = model.getJSONArray("bufferViews").getJSONObject(6);
+            int start = 28 + jsonLength + image.getInt("byteOffset");
+            // Keep the RIFF size and WEBP signature valid. Destroy only the encoded image.
+            assertEquals("WEBP", new String(glb, start + 8, 4, StandardCharsets.US_ASCII));
+            java.util.Arrays.fill(glb, start + 12, start + image.getInt("byteLength"), (byte) 0);
+            write(file, glb);
+            String original = WorkspaceTransfer.hash(file);
+            try (GlbDocument ignored = GlbDocument.readLocal(file)) { fail("Accepted corrupt WebP"); }
+            catch (java.io.IOException expected) { assertNotNull(expected.getMessage()); }
+            assertEquals(original, WorkspaceTransfer.hash(file));
+        } finally { file.delete(); }
+    }
+
     private static byte[] texturedAnimatedGlb() throws Exception {
         return texturedGlb(true);
     }
 
     private static byte[] texturedGlb(boolean animated) throws Exception {
+        return texturedGlb(animated, false);
+    }
+
+    /** Same animated quad, optionally with a mandatory WebP texture and no PNG fallback. */
+    private static byte[] texturedGlb(boolean animated, boolean webp) throws Exception {
         ByteArrayOutputStream binaryBytes = new ByteArrayOutputStream();
         DataOutputStream binary = new DataOutputStream(binaryBytes);
         floats(binary, -1,-1,0, 1,-1,0, 1,1,0, -1,1,0); // 0: positions, 48 bytes
@@ -856,15 +964,22 @@ public final class GlbViewerIntegrationTest {
         floats(binary, 0,1,2);                            // 4: key times, 12 bytes
         floats(binary, -.5f,0,0, .5f,0,0, -.5f,0,0);    // 5: animated translation, 36 bytes
         int imageOffset = binaryBytes.size();
-        Bitmap image = Bitmap.createBitmap(8, 8, Bitmap.Config.ARGB_8888);
-        ByteArrayOutputStream png = new ByteArrayOutputStream();
+        int size = webp ? 32 : 8;
+        Bitmap image = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
+        ByteArrayOutputStream encodedImage = new ByteArrayOutputStream();
         try {
-            for (int y = 0; y < 8; y++) for (int x = 0; x < 8; x++) image.setPixel(x, y, x < 4 ? Color.RED : Color.GREEN);
-            assertTrue(image.compress(Bitmap.CompressFormat.PNG, 100, png));
+            for (int y = 0; y < size; y++) for (int x = 0; x < size; x++) {
+                boolean cutout = webp && x >= 8 && x < 24 && y >= 8 && y < 24;
+                image.setPixel(x, y, cutout ? Color.TRANSPARENT : x < size / 2 ? Color.RED : Color.GREEN);
+            }
+            Bitmap.CompressFormat format = Bitmap.CompressFormat.PNG;
+            if (webp) format = android.os.Build.VERSION.SDK_INT >= 30
+                    ? Bitmap.CompressFormat.WEBP_LOSSLESS : Bitmap.CompressFormat.WEBP;
+            assertTrue(image.compress(format, 100, encodedImage));
         } finally {
             image.recycle();
         }
-        binary.write(png.toByteArray());
+        binary.write(encodedImage.toByteArray());
         int rawBufferLength = binaryBytes.size();
         while (binaryBytes.size() % 4 != 0) binary.writeByte(0);
         String json = "{\"asset\":{\"version\":\"2.0\",\"generator\":\"CHK native GLB regression fixture\"},"
@@ -877,7 +992,7 @@ public final class GlbViewerIntegrationTest {
             + "{\"buffer\":0,\"byteOffset\":128,\"byteLength\":12,\"target\":34963},"
             + "{\"buffer\":0,\"byteOffset\":140,\"byteLength\":12},"
             + "{\"buffer\":0,\"byteOffset\":152,\"byteLength\":36},"
-            + "{\"buffer\":0,\"byteOffset\":" + imageOffset + ",\"byteLength\":" + png.size() + "}],"
+            + "{\"buffer\":0,\"byteOffset\":" + imageOffset + ",\"byteLength\":" + encodedImage.size() + "}],"
             + "\"accessors\":["
             + "{\"bufferView\":0,\"componentType\":5126,\"count\":4,\"type\":\"VEC3\",\"min\":[-1,-1,0],\"max\":[1,1,0]},"
             + "{\"bufferView\":1,\"componentType\":5126,\"count\":4,\"type\":\"VEC3\"},"
@@ -892,6 +1007,17 @@ public final class GlbViewerIntegrationTest {
             + "\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":0,\"NORMAL\":1,\"TEXCOORD_0\":2},\"indices\":3,\"material\":0}]}],"
             + "\"animations\":[{\"name\":\"Translation test\",\"samplers\":[{\"input\":4,\"output\":5,\"interpolation\":\"LINEAR\"}],"
             + "\"channels\":[{\"sampler\":0,\"target\":{\"node\":0,\"path\":\"translation\"}}]}]}";
+        if (webp) {
+            JSONObject model = new JSONObject(json);
+            model.getJSONArray("extensionsUsed").put("EXT_texture_webp");
+            model.put("extensionsRequired", new JSONArray().put("EXT_texture_webp"));
+            model.getJSONArray("images").getJSONObject(0).put("mimeType", "image/webp");
+            JSONObject texture = model.getJSONArray("textures").getJSONObject(0);
+            texture.remove("source");
+            texture.put("extensions", new JSONObject().put("EXT_texture_webp", new JSONObject().put("source", 0)));
+            model.getJSONArray("materials").getJSONObject(0).put("alphaMode", "MASK").put("alphaCutoff", 0.5);
+            json = model.toString();
+        }
         if (!animated) {
             JSONObject staticModel = new JSONObject(json);
             staticModel.remove("animations");

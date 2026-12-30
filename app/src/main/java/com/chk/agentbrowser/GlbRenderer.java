@@ -3,10 +3,13 @@ package com.chk.agentbrowser;
 import android.app.ActivityManager;
 import android.content.Context;
 import android.content.pm.ConfigurationInfo;
+import android.graphics.Bitmap;
+import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
 import android.view.Choreographer;
+import android.view.PixelCopy;
 import android.view.Surface;
 import android.view.SurfaceView;
 
@@ -51,6 +54,7 @@ final class GlbRenderer implements Choreographer.FrameCallback {
     }
 
     private static final long FRAME_INTERVAL_NS = 33_333_333L;
+    private static final int CHECK_SIZE = 160, MAX_FRAME_CHECKS = 7;
     private final SurfaceView surface;
     private final Listener listener;
     private final Handler main;
@@ -74,9 +78,11 @@ final class GlbRenderer implements Choreographer.FrameCallback {
     private int[] modelEntities;
     private float[][] originalTransforms;
     private ByteBuffer sourceBuffer;
-    private ByteBuffer firstFramePixel;
     private boolean destroyed, resumed, framePosted, loading, ready;
     private boolean playing, firstFrameRequested, firstFrameDelivered;
+    private boolean uniformFrameSeen;
+    private int surfaceGeneration, frameChecks;
+    private long nextFrameCheck, frameCheckDeadline;
     private int selectedAnimation, animationCount, lastProgress = -1, settleFrames = 6;
     private int width = 1, height = 1;
     private long lastFrameNanos, previousAnimationFrame, activeLoadingNanos;
@@ -145,6 +151,7 @@ final class GlbRenderer implements Choreographer.FrameCallback {
             uiHelper.setRenderCallback(new UiHelper.RendererCallback() {
                 @Override public void onNativeWindowChanged(Surface nativeSurface) {
                     if (destroyed) return;
+                    cancelFrameCheck();
                     if (swapChain != null) engine.destroySwapChain(swapChain);
                     swapChain = engine.createSwapChain(nativeSurface);
                     if (surface.getDisplay() != null) displayHelper.attach(renderer, surface.getDisplay());
@@ -152,6 +159,7 @@ final class GlbRenderer implements Choreographer.FrameCallback {
                 }
 
                 @Override public void onDetachedFromSurface() {
+                    cancelFrameCheck();
                     displayHelper.detach();
                     if (swapChain != null) {
                         engine.destroySwapChain(swapChain);
@@ -162,6 +170,7 @@ final class GlbRenderer implements Choreographer.FrameCallback {
 
                 @Override public void onResized(int w, int h) {
                     if (destroyed || w <= 0 || h <= 0) return;
+                    cancelFrameCheck();
                     double zoom = distance / fittedDistance;
                     width = w;
                     height = h;
@@ -327,6 +336,7 @@ final class GlbRenderer implements Choreographer.FrameCallback {
 
     void pause() {
         resumed = false;
+        cancelFrameCheck();
         previousAnimationFrame = 0;
         if (framePosted) choreographer.removeFrameCallback(this);
         framePosted = false;
@@ -342,6 +352,100 @@ final class GlbRenderer implements Choreographer.FrameCallback {
             framePosted = true;
             choreographer.postFrameCallback(this);
         }
+    }
+
+    // Surface lifecycle, rendering and copy callbacks all run on the UI thread.
+    // A copy already submitted to Android must keep its own bitmap until completion.
+    private void cancelFrameCheck() {
+        surfaceGeneration++;
+        firstFrameRequested = uniformFrameSeen = false;
+        frameChecks = 0;
+        frameCheckDeadline = nextFrameCheck = 0;
+    }
+
+    private boolean shouldCheckFrame() {
+        if (!ready || firstFrameDelivered) return false;
+        long now = SystemClock.uptimeMillis();
+        if (frameCheckDeadline == 0) {
+            frameCheckDeadline = now + 6500;
+            nextFrameCheck = now + 100; // Allow the first textured frame to reach the surface.
+        }
+        if (now >= frameCheckDeadline || (!firstFrameRequested && frameChecks >= MAX_FRAME_CHECKS)) {
+            throw new IllegalStateException(uniformFrameSeen
+                    ? "GLB chargé, mais aucune géométrie visible sur la surface 3D."
+                    : "Impossible de vérifier l’image de la surface 3D.");
+        }
+        return !firstFrameRequested && now >= nextFrameCheck && width > 1 && height > 1
+                && surface.isShown() && surface.getHolder().getSurface().isValid();
+    }
+
+    private void checkedFrame(int generation, int[] pixels) {
+        if (destroyed || !resumed || generation != surfaceGeneration || firstFrameDelivered) return;
+        firstFrameRequested = false;
+        if (pixels != null && surface.isShown() && surface.getHolder().getSurface().isValid()) {
+            if (hasVisibleContent(pixels)) {
+                firstFrameDelivered = true;
+                listener.onFirstFrame();
+                return;
+            }
+            uniformFrameSeen = true;
+        }
+        nextFrameCheck = SystemClock.uptimeMillis() + 180;
+    }
+
+    // Compare the two tails of each RGB channel, ignoring alpha, a few stray pixels
+    // and low-amplitude dithering. No assumption about the colour of the corners.
+    static boolean hasVisibleContent(int[] pixels) {
+        int[] histogram = new int[3 * 256];
+        for (int rgb : pixels) {
+            histogram[rgb & 255]++;
+            histogram[256 + ((rgb >>> 8) & 255)]++;
+            histogram[512 + ((rgb >>> 16) & 255)]++;
+        }
+        int trim = Math.max(8, pixels.length / 1600);
+        if (pixels.length <= 2 * trim) return false;
+        for (int start = 0; start < histogram.length; start += 256) {
+            int low = start, high = start + 255, left = trim, right = trim;
+            while (histogram[low] <= left) left -= histogram[low++];
+            while (histogram[high] <= right) right -= histogram[high--];
+            if (high - low > 12) return true;
+        }
+        return false;
+    }
+
+    @android.annotation.TargetApi(24)
+    private void checkPresentedSurface() {
+        int generation = surfaceGeneration;
+        // PixelCopy scales the complete SurfaceView, excluding all controls and overlays.
+        int[] rgb = new int[CHECK_SIZE * CHECK_SIZE];
+        Bitmap sample = Bitmap.createBitmap(CHECK_SIZE, CHECK_SIZE, Bitmap.Config.ARGB_8888);
+        try {
+            PixelCopy.request(surface, sample, status -> {
+                boolean copied = generation == surfaceGeneration && status == PixelCopy.SUCCESS;
+                try {
+                    if (copied) sample.getPixels(rgb, 0, CHECK_SIZE, 0, 0, CHECK_SIZE, CHECK_SIZE);
+                } finally { sample.recycle(); }
+                checkedFrame(generation, copied ? rgb : null);
+            }, main);
+        } catch (IllegalArgumentException invalidSurface) {
+            sample.recycle();
+            checkedFrame(generation, null);
+        }
+    }
+
+    // Android 6 has no PixelCopy. Sample a different band of the framebuffer on each retry.
+    private void checkLegacyFrame() {
+        int generation = surfaceGeneration;
+        int w = Math.min(width, 1024), h = Math.min(height, 24);
+        int y = (height - h) * ((frameChecks * 3) % 7) / 6;
+        int[] rgb = new int[w * h];
+        ByteBuffer rgba = ByteBuffer.allocateDirect(w * h * 4);
+        renderer.readPixels((width - w) / 2, y, w, h, new Texture.PixelBufferDescriptor(
+                rgba, Texture.Format.RGBA, Texture.Type.UBYTE, 1, 0, 0, 0, main, () -> {
+                    if (generation != surfaceGeneration) return;
+                    for (int i = 0; i < rgb.length; i++) rgb[i] = rgba.getInt(i * 4) >>> 8;
+                    checkedFrame(generation, rgb);
+                }));
     }
 
     @Override public void doFrame(long frameTimeNanos) {
@@ -380,26 +484,18 @@ final class GlbRenderer implements Choreographer.FrameCallback {
                 }
                 animator.updateBoneMatrices();
             }
+            boolean check = shouldCheckFrame();
             if (uiHelper.isReadyToRender() && swapChain != null && renderer.beginFrame(swapChain, frameTimeNanos)) {
                 frameBegun = true;
                 renderer.render(view);
-                if (ready && !firstFrameRequested) {
+                if (check) {
                     firstFrameRequested = true;
-                    // A single GPU readback confirms an actual rendered frame, not just activity launch.
-                    firstFramePixel = ByteBuffer.allocateDirect(4);
-                    Texture.PixelBufferDescriptor pixel = new Texture.PixelBufferDescriptor(
-                            firstFramePixel, Texture.Format.RGBA, Texture.Type.UBYTE,
-                            1, 0, 0, 0, main, () -> {
-                        if (!destroyed && ready && !firstFrameDelivered) {
-                            firstFrameDelivered = true;
-                            firstFramePixel = null;
-                            listener.onFirstFrame();
-                        }
-                    });
-                    renderer.readPixels(0, 0, 1, 1, pixel);
+                    frameChecks++;
+                    if (Build.VERSION.SDK_INT < 24) checkLegacyFrame();
                 }
                 renderer.endFrame();
                 frameBegun = false;
+                if (check && Build.VERSION.SDK_INT >= 24) checkPresentedSurface();
                 if (settleFrames > 0) settleFrames--;
             }
         } catch (RuntimeException | LinkageError | OutOfMemoryError error) {
@@ -575,7 +671,6 @@ final class GlbRenderer implements Choreographer.FrameCallback {
         engine.destroy();
         engine = null;
         sourceBuffer = null;
-        firstFramePixel = null;
         originalTransforms = null;
         animator = null;
     }
