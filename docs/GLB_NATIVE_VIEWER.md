@@ -25,6 +25,22 @@ plages de la source BIN, les dimensions, les modes et les filtres, puis délègu
 la décompression à Filament. Le cumul des vues décompressées est limité à 256 Mio
 et le GLB d’origine n’est pas modifié.
 
+## Textures WebP et visibilité
+
+Certaines versions de gltfio ignorent la texture d'une extension `EXT_texture_webp`.
+Un matériau `MASK` peut alors devenir entièrement invisible. Pour les deux modes de
+rendu, `GlbWebp` utilise le PNG ou JPEG de secours lorsqu'il existe. Sinon Android
+décode la texture intégrée et produit un PNG avec transparence dans une copie en
+mémoire. Les octets de géométrie, les offsets Meshopt, le squelette et les animations
+restent en place. Le fichier sur disque ne change jamais. Les limites de conversion
+sont de 16 777 216 pixels par texture, 33 554 432 au total et 64 Mio de PNG ajoutés.
+
+Le lecteur échantillonne la surface complète avec PixelCopy dès Android 7. Android 6
+utilise plusieurs bandes de pixels GPU. Il attend des variations de couleur au-delà
+du bruit de fond avant de confirmer le premier affichage. Une surface uniforme
+ne permet pas cette confirmation. Hors écran, le contrôle compare toujours deux
+rendus de la scène, avec et sans modèle.
+
 ## Architecture
 
 - `GlbViewerActivity` : écran Android Java, gestes, lecture de la source et état du chargement.
@@ -74,11 +90,11 @@ Commandes de validation :
 ./gradlew --no-daemon :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.chk.agentbrowser.GlbViewerIntegrationTest
 ```
 
-Les quatre tests GLB sont obligatoires dans une étape dédiée avant toute publication sur `main`.
+Les tests d’intégration GLB sont obligatoires dans une étape dédiée avant toute publication sur `main`.
 Cette étape utilise une image standard `google_apis` avec ANGLE sur SwiftShader
-(`-gpu swangle`, pilote logiciel actuel de l’émulateur). Les 334 tests de régression préexistants
+(`-gpu swangle`, pilote logiciel actuel de l’émulateur). Les tests de régression préexistants
 conservent leur environnement ATD et leur collecte de preuves d'origine. Le filtre `notClass`
-de cette seconde étape retire uniquement les quatre tests GLB déjà exécutés dans la première ;
+de cette seconde étape retire uniquement les tests GLB déjà exécutés dans la première ;
 aucun ancien test n'est retiré. La signature et tous les contrôles de publication restent obligatoires.
 Les images ATD désactivent le rendu matériel et ne permettent pas la validation GLB par pixels,
 comme le précise la [documentation Android](https://developer.android.com/studio/test/managed-devices).
