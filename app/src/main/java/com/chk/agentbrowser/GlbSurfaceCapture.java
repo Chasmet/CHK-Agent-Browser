@@ -59,13 +59,13 @@ final class GlbSurfaceCapture {
         if (done || !callback.isActive()) return;
         try {
             Rect area = bounds();
-            int generation = surface.getHolder().getSurface().getGenerationId();
+            int generation = ((GlbViewerActivity) NativeKeyboard.activity()).surfaceGeneration();
             Bitmap pixels = Bitmap.createBitmap(area.width(), area.height(), Bitmap.Config.ARGB_8888);
             try {
                 PixelCopy.request(surface, pixels, status -> {
                     try {
                         if (done || !callback.isActive()) return;
-                        if (!bounds().equals(area) || generation != surface.getHolder().getSurface().getGenerationId())
+                        if (!bounds().equals(area) || generation != ((GlbViewerActivity) NativeKeyboard.activity()).surfaceGeneration())
                             throw new IllegalStateException("Surface 3D remplacée.");
                         if (status == PixelCopy.ERROR_SOURCE_NO_DATA && retries > 0) {
                             WorkspaceCommands.UI.postDelayed(() -> copy(retries - 1), 100);

@@ -79,10 +79,10 @@ final class FilePreviewEngine {
             try (ZipFile zip = FileFormats.zip(file)) {
                 Enumeration<? extends ZipEntry> entries = zip.entries();
                 StringBuilder names = new StringBuilder();
-                for (int i = 0; i < 50 && entries.hasMore() && names.length() < TEXT_LIMIT; i++)
+                for (int i = 0; i < 50 && entries.hasMoreElements() && names.length() < TEXT_LIMIT; i++)
                     names.append(entries.nextElement().getName()).append('\n');
                 out.put("entry_count", zip.size()).put("entries_verified", false);
-                extracted(names.toString(), "zip_directory", entries.hasMore());
+                extracted(names.toString(), "zip_directory", entries.hasMoreElements());
             }
         } else {
             // A readable prefix does not validate the file or imply a visual render.
