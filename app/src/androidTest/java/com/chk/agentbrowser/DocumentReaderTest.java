@@ -47,7 +47,8 @@ public class DocumentReaderTest {
         Context app=InstrumentationRegistry.getInstrumentation().getTargetContext();
         File file=new WorkspaceStore(app).file("pdf-cursor-"+UUID.randomUUID()+".pdf");
         try{
-            try(PdfDocument document=new PdfDocument()){
+            PdfDocument document=new PdfDocument();
+            try{
                 Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);
                 paint.setTextSize(14f);
                 for(int n=1;n<=17;n++){
@@ -56,7 +57,7 @@ public class DocumentReaderTest {
                     document.finishPage(page);
                 }
                 try(FileOutputStream out=new FileOutputStream(file)){document.writeTo(out);}
-            }
+            }finally{document.close();}
             long cursor=0;
             for(int start:new int[]{1,9,17}){
                 JSONObject block=DocumentReader.pdfStream(app,file,cursor);
