@@ -16,6 +16,15 @@ Pour les fournisseurs qui annoncent seulement `application/octet-stream`, la dé
 Android dépend de la présence de l'extension dans l'URI. L'import dans **Fichiers**
 reste disponible dans tous les cas.
 
+## Compatibilité Meshopt
+
+Les modèles GLB compressés par `EXT_meshopt_compression` peuvent référencer un
+tampon de secours sans données physiques dans le fichier, à condition que les
+vues correspondantes déclarent une source compressée valide. CHK vérifie les
+plages de la source BIN, les dimensions, les modes et les filtres, puis délègue
+la décompression à Filament. Le cumul des vues décompressées est limité à 256 Mio
+et le GLB d’origine n’est pas modifié.
+
 ## Architecture
 
 - `GlbViewerActivity` : écran Android Java, gestes, lecture de la source et état du chargement.

@@ -1,3 +1,9 @@
+# Modèles 3D compressés Meshopt
+
+- Compatibilité des GLB EXT_meshopt_compression produits par Sync 3D, y compris les créatures des chapitres 4 et 6. Le lecteur prend en compte les tampons virtuels réservés à la décompression.
+- Vérification des plages binaires, dimensions, modes, filtres et budget de décompression avant chargement par Filament. Le fichier d’origine reste inchangé.
+- Tests de pixels et de mouvement sur un GLB animé et texturé utilisant des positions et des clés d’animation compressées.
+
 # Aperçus autonomes et reprise en arrière-plan
 
 - Depuis les outils MCP autorisés, CHK peut lire les fichiers de son espace privé sans ouvrir de fenêtre ni interrompre l’application utilisée.
