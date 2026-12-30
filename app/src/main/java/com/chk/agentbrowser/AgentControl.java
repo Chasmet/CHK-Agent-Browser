@@ -197,10 +197,17 @@ final class AgentControl {
             AgentVision.execute(app,web,target,wrap(guarded,(ok,observed)->{
                 if(!guarded.isActive())return;
                 try{
-                    if(!ok||!new JSONObject(observed).getString("revision").equals(snapshot.revision))throw new Exception("L'interface a changé depuis l'observation. Aucun geste envoyé.");
+                    if(!ok)throw new Exception("Nouvelle observation impossible. Aucun geste envoyé.");
+                    JSONObject fresh=new JSONObject(observed);
                     JSONObject input=new JSONObject(p.getJSONObject("input").toString()).put("target",snapshot.target);
                     String tool=input.getString("tool");
-                    if(p.has("expect")&&matches(p.getJSONObject("expect"),snapshot.before,input)){
+                    boolean unchanged=fresh.getString("revision").equals(snapshot.revision);
+                    boolean webTap="web".equals(snapshot.target)&&"pointer".equals(tool)&&"tap".equals(input.optString("gesture","tap"));
+                    if(!unchanged&&(!webTap||p.has("expect")&&p.getJSONObject("expect").has("field_value")||
+                        !sameProgressContext(snapshot.before,fresh)))
+                        throw new Exception("L'interface a changé depuis l'observation. Aucun geste envoyé.");
+                    if(p.has("expect")&&(matches(p.getJSONObject("expect"),snapshot.before,input)||
+                        (!unchanged&&matches(p.getJSONObject("expect"),fresh,input)))){
                         if(finished.compareAndSet(false,true)){
                             WorkspaceCommands.UI.removeCallbacks(interrupted);
                             complete(journal,saved,cb,lane,id,true,new JSONObject().put("ok",true).put("state","already_satisfied")
@@ -209,7 +216,16 @@ final class AgentControl {
                         }return;
                     }
                     if(tool.equals("pointer")){
-                        input.put("expected_context",snapshot.context).put("expected_revision",snapshot.revision);
+                        if(webTap){
+                            try{checkTap(fresh,input,!unchanged);}
+                            catch(Exception refused){
+                                // Keep the pointer failure contract, including the final
+                                // observation and lease release. Never dispatch or replay.
+                                guarded.finish(false,message(refused));
+                                return;
+                            }
+                        }
+                        input.put("expected_context",snapshot.context).put("expected_revision",fresh.getString("revision"));
                         AgentPointer.executeFromVerifiedControl(app,web,input,guarded);
                     }else{
                         input.put("expected_context",snapshot.keyboardContext);
@@ -218,6 +234,34 @@ final class AgentControl {
                 }catch(Exception e){if(finished.compareAndSet(false,true)){WorkspaceCommands.UI.removeCallbacks(interrupted);complete(journal,saved,cb,lane,id,false,new JSONObject(),message(e));}}
             }));
         }catch(Exception e){if(finished.compareAndSet(false,true)){WorkspaceCommands.UI.removeCallbacks(interrupted);complete(journal,saved,cb,lane,id,false,new JSONObject(),message(e));}}
+    }
+    // Permit only a single tap on the checked centre of one unchanged enabled
+    // control. The full fresh revision is still checked in AgentPointer.
+    private static boolean sameProgressContext(JSONObject before,JSONObject fresh)throws Exception{
+        String fingerprint=before.optString("progress_revision");
+        return !fingerprint.isEmpty()&&fingerprint.equals(fresh.optString("progress_revision"))&&
+            before.getString("context").equals(fresh.getString("context"))&&!fresh.optBoolean("controls_truncated",true);
+    }
+    private static void checkTap(JSONObject fresh,JSONObject input,boolean progressChanged)throws Exception{
+        int width=fresh.getInt("width"),height=fresh.getInt("height");
+        boolean image=AgentPointer.imageSpace(input.optString("coordinate_space","view"));
+        float x=AgentPointer.point(input,"x",image?width/(float)fresh.getInt("image_width"):1f,width);
+        float y=AgentPointer.point(input,"y",image?height/(float)fresh.getInt("image_height"):1f,height);
+        JSONArray controls=fresh.getJSONArray("controls");int candidates=0;
+        boolean blockedCenter=false,clearTarget=false;
+        for(int i=0;i<controls.length();i++){
+            JSONObject row=controls.getJSONObject(i),b=row.getJSONObject("bounds");
+            double left=b.getDouble("x"),top=b.getDouble("y"),w=b.getDouble("width"),h=b.getDouble("height");
+            if(x<left||x>=left+w||y<top||y>=top+h)continue;
+            boolean center=Math.abs(x-left-w/2)<=1&&Math.abs(y-top-h/2)<=1;
+            boolean clear=row.optBoolean("enabled")&&!row.optBoolean("obstructed",true);
+            if(center&&row.optBoolean("obstructed"))blockedCenter=true;
+            if(clear)clearTarget=true;
+            if(progressChanged&&(!clear||!center||row.optString("label").trim().isEmpty()))throw new Exception("La cible du geste est incertaine. Aucun geste envoyé.");
+            candidates++;
+        }
+        if(blockedCenter&&!clearTarget)throw new Exception("Une autre zone recouvre le centre du contrôle. Aucun geste envoyé.");
+        if(progressChanged&&candidates!=1)throw new Exception("La cible du geste est ambiguë. Aucun geste envoyé.");
     }
     /** One gesture, followed by bounded read-only checks on the original tab.
      * Capture pixels only on the final read, never in the polling loop. */

@@ -31,6 +31,8 @@ public final class ScriptChecks {
             BrowserScripts.select("\"#select\"","\"b\"","\"\"",-1).getBytes("UTF-8"));
         java.nio.file.Files.write(root.resolve("check.js"),
             BrowserScripts.check("\"#check\"",true).getBytes("UTF-8"));
+        java.nio.file.Files.write(root.resolve("checked.js"),BrowserScripts.checkedMatches("\"#check\"",true).getBytes("UTF-8"));
+        java.nio.file.Files.write(root.resolve("selected.js"),BrowserScripts.selectedMatches("\"#select\"","\"b\"","\"\"",-1).getBytes("UTF-8"));
         java.nio.file.Files.write(root.resolve("file.js"),
             BrowserScripts.fileInfo("\"#file\"").getBytes("UTF-8"));
         java.nio.file.Files.write(root.resolve("exists.js"),

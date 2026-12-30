@@ -402,4 +402,40 @@ public final class Local2BrowserAutomationTest {
         assertEquals("1",eval(page,"window.calls"));
         app.getSharedPreferences("chk-click-once-v1",0).edit().remove(job).commit();
     }
+
+    private Result checked(WebView page,String selector)throws Exception{
+        Result result=new Result();
+        CountDownLatch done=new CountDownLatch(1);
+        JSONObject request=new JSONObject().put("selector",selector).put("checked",true);
+        instrument.runOnMainSync(()->BrowserFormAction.run(page,()->page,"check",request,(ok,text)->{
+            result.ok=ok;result.text=text;done.countDown();
+        }));
+        assertTrue("check timeout",done.await(10,TimeUnit.SECONDS));
+        return result;
+    }
+
+    @Test public void reactiveCheckboxUsesReadbackAndNeverReplaysTheClick()throws Exception{
+        WebView page=open("example.com","<html><body>"
+            +"<input type='checkbox' id='refused' onclick='window.n=(window.n||0)+1;return false'>"
+            +"<button id='later' role='checkbox' aria-checked='false' onclick=\"window.m=(window.m||0)+1;setTimeout(()=>this.setAttribute('aria-checked','true'),100)\">Programmer</button>"
+            +"</body></html>");
+        assertFalse(checked(page,"#refused").ok);
+        assertEquals("1",eval(page,"window.n"));
+        assertTrue(checked(page,"#later").ok);
+        assertTrue(checked(page,"#later").ok);
+        assertEquals("1",eval(page,"window.m"));
+    }
+
+    @Test public void ignoreHiddenProgressAndStopOnCoveredButton()throws Exception{
+        WebView page=open("example.com","<html><body><button id='go'>Programmer</button>"
+            +"<div style='visibility:hidden' class='spinner'>Chargement</div>"
+            +"<div role='progressbar' style='position:absolute;top:20000px'>72 %</div>"
+            +"<div id='cover' style='position:fixed;left:0;top:0;width:100%;height:100%;z-index:99;opacity:0'></div></body></html>");
+        JSONObject status=new JSONObject(new JSONArray("["+eval(page,BrowserScripts.pageStatus())+"]").getString(0));
+        assertEquals(0,status.getInt("busy_indicators"));
+        assertFalse(status.getBoolean("dom_blocked_suspected"));
+        assertEquals("\"WAIT\"",eval(page,BrowserScripts.clickState("'#go'")));
+        eval(page,"document.querySelector('#cover').remove();true");
+        assertEquals("\"READY\"",eval(page,BrowserScripts.clickState("'#go'")));
+    }
 }

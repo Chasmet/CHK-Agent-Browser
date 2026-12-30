@@ -14,7 +14,8 @@ const proof = {
   account_selector:'#identity', row_selector:'.row', caption_selector:'.caption',
   status_selector:'.status', schedule_selector:'.date', caption:'Une légende unique',
   year:'2026', instant:Date.parse('2026-12-04T21:30:00+01:00'),
-  dates:['4 décembre 2026','4 décembre'], times:['21:30']
+  dates:['2026-12-04','04/12/2026','4/12/2026','12/4/2026','4 décembre 2026','4 décembre'],
+  times:['21:30','21h30','21 h 30','9:30 PM']
 };
 const rowJS = p => parts(before) + JSON.stringify(p) + parts(between) + helpers + parts(end);
 const js = "(" + rowJS(proof) + "?'DONE':'WAIT')";
@@ -52,3 +53,36 @@ assert.deepEqual(JSON.parse(run([good,other],'@artist','/tiktokstudio/content',b
 assert.deepEqual(JSON.parse(run([good],'@artist','/tiktokstudio/content',batch([proof,sameTimeOther]))), ['DONE','WAIT']);
 assert.deepEqual(JSON.parse(run([good],'@artist','/tiktokstudio/content',batch([proof,{...proof,caption:'Une légende'}]))), ['AMBIGUOUS','AMBIGUOUS']);
 console.log('3 batch listing fixtures passed.');
+
+// Use the old receipt format as well as native datetime values. Neither a
+// matching clock prefix nor an ambiguous locale is evidence of a booking.
+let dateChecks=0;
+function checkTime(p,display,expected,datetime) {
+  const result=run([row(p.caption,'Programmé',display,datetime)],p.account,
+      '/tiktokstudio/content',"("+rowJS(p)+"?'DONE':'WAIT')");
+  assert.equal(result,expected,display);
+  dateChecks++;
+}
+const morning={...proof,instant:Date.parse('2026-12-04T09:30:00+01:00'),times:['09:30','9h30','9 h 30','9:30 AM']};
+checkTime(morning,'4 décembre 2026 à 09:30 PM','WAIT');
+checkTime(morning,'4 décembre 2026 à 09:30 p.m.','WAIT');
+checkTime(morning,'4 décembre 2026 à 9:30','DONE');
+checkTime(morning,'4 décembre 2026 à 9:30 am','DONE');
+checkTime(morning,'4 décembre 2026 à 09 h 30','DONE');
+checkTime(morning,'4 décembre 2026 à 09:30:05','WAIT');
+checkTime(proof,'4 décembre 2026 à 9:30PM','DONE');
+checkTime(proof,'4 décembre 2026 à 9:30 AM','WAIT');
+checkTime(proof,'4 décembre 2026 à 21:30 PM','WAIT');
+checkTime(proof,'4 décembre 2026 à 21:30 ou 22:30','WAIT');
+checkTime({...proof,times:['00:30']},'4 décembre 2026 à 12:30 AM','DONE');
+checkTime({...proof,times:['12:30']},'4 décembre 2026 à 12:30 PM','DONE');
+checkTime({...proof,times:['12:30']},'4 décembre 2026 à 12:30 AM','WAIT');
+checkTime(proof,'12/4/2026 21:30','WAIT');
+checkTime(proof,'04/12/2026 21:30','WAIT');
+checkTime({...proof,dates:['2026-04-12','12/4/2026','4/12/2026']},'12/4/2026 21:30','WAIT');
+checkTime(proof,'12/4/2026 21:30','DONE','2026-12-04T20:30:00Z');
+checkTime(proof,'2026-12-04 21:30','DONE');
+checkTime({...proof,dates:['2026-12-18']},'18/12/2026 21:30','DONE');
+checkTime({...proof,dates:['2026-12-18']},'12/18/2026 21:30','DONE');
+checkTime({...proof,dates:['2026-12-12']},'12/12/2026 21:30','DONE');
+console.log(dateChecks+' unambiguous date and time checks passed.');

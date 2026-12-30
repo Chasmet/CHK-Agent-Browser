@@ -107,6 +107,20 @@ final class ScheduledPublicationProof {
             +"if(i<0)return false;if(boundary(text[i-1])&&boundary(text[i+valueNorm.length]))return true;from=i+1}};"
             +accountFunctions()
             +"if(identities.length!==1||!accountOK(identities[0]))return null;"
+            // Existing receipts store the local 24-hour time first. Compare the
+            // complete clock including its meridiem, never a prefix of a PM time.
+            +"const clockOK=s=>{const clocks=Array.from(s.matchAll(/\\b(\\d{1,2})\\s*[:h]\\s*(\\d{2})(?::(\\d{2}))?(?:\\s*([ap])\\s*m)?\\b/g));"
+            +"if(clocks.length!==1)return false;const [,hour,minute,seconds,meridiem]=clocks[0];"
+            +"let h=Number(hour);if(meridiem){if(h<1||h>12)return false;h=h%12+(meridiem==='p'?12:0);}"
+            +"return h<24&&Number(minute)<60&&(!seconds||seconds==='00')&&String(h).padStart(2,'0')+':'+minute===p.times[0];};"
+            // Both French and US dates are possible. A slash date with two
+            // distinct fields <= 12 cannot prove which day was scheduled.
+            +"const dateOK=s=>{const numeric=Array.from(s.matchAll(/\\b(\\d{1,2})\\/(\\d{1,2})\\/(\\d{4})\\b/g));"
+            +"if(!numeric.length)return p.dates.some(d=>has(s,d));if(numeric.length!==1)return false;"
+            +"const [,first,second,year]=numeric[0],a=Number(first),b=Number(second);"
+            +"if(!a||!b||(a<=12&&b<=12&&a!==b))return false;"
+            +"const day=Math.max(a,b),month=Math.min(a,b);"
+            +"return p.dates.includes(year+'-'+String(month).padStart(2,'0')+'-'+String(day).padStart(2,'0'));};"
             +"const rows=document.querySelectorAll(p.row_selector);if(rows.length>500)return null;let match=null;"
             +"for(const el of rows){if(!visible(el)||el.matches('html,body,main,table,tbody,ul,[role=table],[role=list],[role=grid]'))continue;"
             +"const state=Array.from(el.querySelectorAll(p.status_selector)).filter(visible);"
@@ -120,7 +134,7 @@ final class ScheduledPublicationProof {
             +"if(machine.length){if(machine.length===1&&Date.parse(machine[0].getAttribute('datetime'))===p.instant){if(match)return null;match=el;}continue;}"
             +"const s=norm(date[0].innerText),years=s.match(/\\b[12][0-9]{3}\\b/g)||[];"
             +"if((years.length?years.every(y=>y===p.year):p.year===String(new Date().getFullYear()))"
-            +"&&p.dates.some(d=>has(s,d))&&p.times.some(t=>has(s,t))){if(match)return null;match=el;}}"
+            +"&&dateOK(s)&&clockOK(s)){if(match)return null;match=el;}}"
             +"return match;}catch(e){return null;}})()";
     }
 }

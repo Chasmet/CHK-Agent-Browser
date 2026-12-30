@@ -1,3 +1,11 @@
+# Web · formulaires et programmation vidéo
+
+- CHK distingue les indicateurs de chargement invisibles ou hors écran des véritables obstacles. Il vérifie la zone du bouton avant le clic.
+- Les menus d’horaires liés aux fenêtres et les cases cochées sont mieux reconnus. Après une saisie ou une sélection, CHK relit le champ sans répéter la commande.
+- L’import d’une vidéo écarte les boutons de produit et de couverture. Les erreurs de traitement priment sur les pourcentages. Un transfert à 100 % ne vaut toujours pas confirmation de programmation.
+- La vérification TikTok Studio distingue les heures du matin et du soir. Une date ambiguë reste à vérifier en l’absence d’horodatage fiable.
+- Les commandes en attente sont suivies séparément par onglet. Une nouvelle fenêtre laisse le site charger sa destination.
+
 # Continuer à travailler en arrière-plan
 
 - En mode autonome, tu peux quitter CHK en cours de navigation. Le relais garde le même onglet et son formulaire tant qu’Android conserve la session en mémoire. Les commandes Fichiers et Notes ne dépendent plus d’une page ouverte.

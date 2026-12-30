@@ -57,11 +57,17 @@
       const nearby = after.split(/(?:uploading|téléversement de|importation de)\s+\S+\./i)[0];
       const uploading = /(?:uploading|upload in progress|envoi en cours|importation de|téléversement de)\s*$/i.test(before)
           || /^\s*[-:·–—]?\s*(uploading|envoi en cours|importation en cours|téléversement)/i.test(after);
-      if (/^\s*[-:·–—]?\s*(?:upload (?:failed|error|cancelled)|échec de l['’](?:envoi|importation)|envoi (?:annulé|échoué))/i.test(after)
+      // Check the status attached to this file before interpreting "processing",
+      // "téléversement" or a stale percentage as evidence of progress.
+      const status = nearby.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase()
+          .replace(/^[\s:·–—-]+/,'')
+          .replace(/^(?:(?:uploading|envoi en cours|televersement en cours|importation en cours)\s*[:–—-]?\s*)?\d{1,3}(?:[.,]\d+)?\s*%[\s:·–—-]*/,'');
+      const finalStatus = status.replace(/^(?:uploaded successfully|upload (?:completed?|successful)|(?:envoi|televersement) (?:reussi|termine)|importation reussie)[\s.:·–—-]+/,'');
+      if (/^(?:(?:upload|processing) (?:failed|error|cancell?ed)|(?:echec|erreur) (?:du |de |de l['’])(?:televersement|traitement|envoi|importation|telechargement)|(?:le |l['’])?(?:televersement|traitement|envoi|importation|telechargement) (?:a )?(?:annulee?|echouee?))\b/.test(finalStatus)
           || (play && /error uploading the android app bundle|erreur (?:s['’]est produite )?lors de l['’]importation/i.test(after))) return ['failed'];
-      if (/^\s*[-:·–—]?\s*(?:upload is (?:being )?optimized|processing|traitement en cours|optimisation en cours)/i.test(after)
+      if (/^(?:upload is (?:being )?optimized|processing|traitement en cours|optimisation en cours)\b/.test(finalStatus)
           || /(?:processing|optimisation de|traitement de)\s*$/i.test(before)) return ['processing'];
-      if (/^\s*[-:·–—]?\s*(?:uploaded successfully|upload (?:complete[d]?|successful)|envoi (?:réussi|terminé)|importation réussie)(?=\s|[.!]|$)/i.test(after+' ')
+      if (/^(?:uploaded successfully|upload (?:completed?|successful)|(?:envoi|televersement) (?:reussi|termine)|importation reussie)(?=\s|[.!]|$)/.test(status)
           || /(?:successfully uploaded|upload completed for)\s*[:\-]?\s*$/i.test(before)) return ['completed'];
       if (uploading) {
         const pair = nearby.match(/(\d+(?:[.,]\d+)?)\s*([KMGT][oB])\s*(?:of|sur|\/)\s*(\d+(?:[.,]\d+)?)\s*([KMGT][oB])/i);
