@@ -21,12 +21,16 @@ final class PublicationReceipt {
             +"else{const found=Array.from(txt.matchAll(/(?:^|[^0-9.,+-])([0-9]{1,3}(?:[.,][0-9]+)?)\\s*%/g));"
             +"if(found.length===1)percent=Number(found[0][1].replace(',','.'));}"
             +"if(percent!==null&&(!Number.isFinite(percent)||percent<0||percent>100))percent=null;"
-            +"const norm=txt.normalize('NFD').replace(/[\\u0300-\\u036f]/g,'').toLowerCase();"
+            +"const normalize=t=>t.normalize('NFD').replace(/[\\u0300-\\u036f]/g,'').toLowerCase().replace(/\\s+/g,' ');"
+            +"const norm=normalize(txt);"
+            // A transfer can fail AFTER 100%. The visible status or accessible
+            // label takes precedence over a stale progress bar in the same control.
+            +"const failed=/(?:^|[%:·–—-]\\s*)(?:(?:upload|processing) (?:failed|error|cancell?ed)|(?:echec|erreur) (?:du |de |de l['’])(?:televersement|traitement|envoi|importation|telechargement)|(?:le |l['’])?(?:televersement|traitement|envoi|importation|telechargement) (?:a )?(?:annulee?|echouee?))\\b/;"
             +"out.percent=percent;"
-            +"if(/^(?:upload failed|processing failed|echec du televersement|echec du traitement|importation echouee)(?:[\\s.!:]|$)/.test(norm))out.state='error_observed';"
+            +"if(failed.test(norm)||failed.test(normalize(e.getAttribute('aria-valuetext')||'')))out.state='error_observed';"
             +"else if(percent===0)out.state='zero_percent_observed';"
             +"else if(percent!==null)out.state=percent<100?'progress_observed':'progress_completed_displayed';"
-            +"else if(/^(?:processing|uploading|traitement en cours|televersement en cours|importation en cours)(?:[\\s.!:]|$)/.test(norm))out.state='processing_observed';"
+            +"else if(/^(?:processing|uploading|traitement en cours|televersement en cours|importation en cours|envoi en cours)(?:[\\s.!:]|$)/.test(norm))out.state='processing_observed';"
             +"return JSON.stringify(out);"
             +"}catch(e){return JSON.stringify({state:'not_observed',percent:null});}})()";
     }

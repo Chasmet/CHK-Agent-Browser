@@ -129,8 +129,15 @@ final class AgentVision {
                 JSONArray controls=dom.getJSONArray("controls"),cards=dom.optJSONArray("cards"),scrollables=dom.optJSONArray("scrollables");
                 scaleBounds(controls,sx,sy);scaleBounds(cards,sx,sy);scaleBounds(scrollables,sx,sy);
                 // Execution timing is telemetry, NOT page state: excluding it prevents false stale revisions.
-                 JSONObject stableDom=new JSONObject(dom.toString());stableDom.remove("observed_duration_ms");
-                 String revision=digest(info.getString("revision")+stableDom.toString());webRevisions.put(web,revision);
+                JSONObject stableDom=new JSONObject(dom.toString());stableDom.remove("observed_duration_ms");
+                Object progressText=stableDom.remove("progress_text");
+                String revision=digest(info.getString("revision")+stableDom.toString());webRevisions.put(web,revision);
+                // Preserve the full revision for capture, keyboard and pointer guards.
+                // Only AgentControl may compare these secondary fingerprints.
+                if(progressText instanceof JSONArray){
+                    stableDom.put("text",progressText);
+                    info.put("progress_revision",digest(info.getString("revision")+stableDom.toString()));
+                }
                 info.put("controls",controls).put("text",dom.getString("text")).put("controls_truncated",dom.getBoolean("controls_truncated")).put("revision",revision);
                 info.put("cards",cards==null?new JSONArray():cards).put("scrollables",scrollables==null?new JSONArray():scrollables)
                     .put("cards_truncated",dom.optBoolean("cards_truncated",false))

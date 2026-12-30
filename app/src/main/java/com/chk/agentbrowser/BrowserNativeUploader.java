@@ -118,6 +118,9 @@ public final class BrowserNativeUploader {
                 JSONObject target=new JSONObject(new JSONArray("["+raw+"]").getString(0));
                 if(!target.optBoolean("ok")) {
                     String problem=target.optString("error","Champ de fichier absent.");
+                    if(target.optBoolean("blocked")){
+                        cb.finish(false,problem);return;
+                    }
                     if(pending.totalBytes<=JS_FALLBACK_LIMIT) {
                         BrowserJsUploader.upload(pending.context,web,selector,uris,cb);
                     } else if(pending.totalBytes<=64L*1024*1024){BrowserStreamUploader.upload(pending.context,web,selector,uris,cb);}

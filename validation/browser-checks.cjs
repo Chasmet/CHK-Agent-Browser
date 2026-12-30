@@ -257,3 +257,57 @@ let h=JSON.parse(vm.runInNewContext(fs.readFileSync(root+'/scroll-right.js','utf
 assert.equal(h.axis,'horizontal');assert.equal(h.scroll_after,200);assert.equal(horizontal.scrollLeft,200);
 h=JSON.parse(vm.runInNewContext(fs.readFileSync(root+'/scroll-left.js','utf8'),horizontalContext));assert.equal(h.scroll_after,0);
 console.log('PASS: measured horizontal scroll and reverse without vertical movement');
+
+// A responsive shop layout may have several nearby verbs with unrelated targets.
+for(const [labels,idx] of [
+  [['Sélectionner un produit','Importer une vidéo'],1],
+  [['Importer une vidéo','Choisir une couverture'],0],
+  [['Choisir une miniature','Importer une vidéo'],1],
+  [['Select a product','Upload video'],1],
+  [['Choose cover','Upload video'],1]
+]){
+  const fixture=uploadFixture(labels);
+  fixture.input.accept='video/*';
+  const target=JSON.parse(vm.runInNewContext(nativeTarget,fixture));
+  assert.equal(target.ok,true);assert.equal(target.x,80+idx*150);
+}
+for(const label of ['Sélectionner un produit','Choisir une couverture','Ajouter un produit','Schedule','Choisir une date']){
+  assert.equal(JSON.parse(vm.runInNewContext(nativeTarget,uploadFixture([label]))).ok,false);
+}
+const covered=uploadFixture(['Importer une vidéo']);
+covered.document.elementFromPoint=()=>({});
+assert.equal(JSON.parse(vm.runInNewContext(nativeTarget,covered)).blocked,true);
+const checkScript=fs.readFileSync(root+'/check.js','utf8');
+const readCheck=fs.readFileSync(root+'/checked.js','utf8');
+let attempts=0,actual='false';
+const reactBox={getAttribute:k=>k==='role'?'checkbox':k==='aria-checked'?actual:null,click(){attempts++}};
+const reactPage={document:{querySelector:()=>reactBox}};
+assert.equal(vm.runInNewContext(checkScript,reactPage),'État non confirmé');
+assert.equal(vm.runInNewContext(readCheck,reactPage),false);
+actual='true';
+assert.equal(vm.runInNewContext(readCheck,reactPage),true);
+assert.equal(vm.runInNewContext(checkScript,reactPage),'État confirmé');
+assert.equal(attempts,1);
+actual='mixed';
+assert.equal(vm.runInNewContext(readCheck,reactPage),false);
+const readSelect=fs.readFileSync(root+'/selected.js','utf8');
+assert.equal(vm.runInNewContext(readSelect,{document:selectDoc}),true);
+options[1].selected=false;
+assert.equal(vm.runInNewContext(readSelect,{document:selectDoc}),false);
+const statusJS=fs.readFileSync(root+'/status.js','utf8');
+function statusExample(extra={},top=10,overlay=false){
+ const rect={left:0,top,right:overlay?360:18,bottom:top+(overlay?600:18),height:overlay?600:18,width:overlay?360:18};
+ const busy={nodeType:1,getBoundingClientRect:()=>rect,contains:e=>e===busy,querySelectorAll:()=>[]};
+ const style={display:'block',position:overlay?'fixed':'static',opacity:'1',visibility:'visible',...extra};
+ const document={body:{innerText:''},readyState:'complete',title:'Form',forms:[],
+  elementFromPoint:()=>busy,querySelectorAll:s=>s.includes('spinner')?[busy]:[],defaultView:{getComputedStyle:()=>style}};
+ busy.ownerDocument=document;
+ return JSON.parse(vm.runInNewContext(statusJS,{document,location,innerWidth:360,innerHeight:600,getComputedStyle:()=>style}));
+}
+assert.equal(statusExample({visibility:'hidden'}).busy_indicators,0);
+assert.equal(statusExample({opacity:'0'}).busy_indicators,0);
+assert.equal(statusExample({},1200).busy_indicators,0);
+assert.equal(statusExample().busy_indicators,1);
+assert.equal(statusExample().dom_blocked_suspected,false);
+assert.equal(statusExample({},0,true).dom_blocked_suspected,true);
+console.log('PASS: web overlays, product vs video, checkbox and menu readbacks');

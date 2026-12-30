@@ -263,7 +263,7 @@ public final class VerifiedClick {
             if(raw==null||"null".equals(raw))return; // No acknowledgement during navigation.
             String clicked=value(raw);
             if(!"Clic effectué".equals(clicked)){
-                if(receipts!=null && ("Élément désactivé".equals(clicked)||
+                if(receipts!=null && ("Élément désactivé".equals(clicked)||"Élément masqué ou recouvert".equals(clicked)||
                         "Élément introuvable".equals(clicked)||"Cible sémantique non confirmée".equals(clicked)))
                     receipts.edit().remove(receiptId).commit();
                 callback.finish(false,"Aucun clic confirmé : "+clicked);return;

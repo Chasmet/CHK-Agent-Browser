@@ -323,7 +323,7 @@ public class MainActivity extends Activity {
             @Override public boolean onCreateWindow(WebView view,boolean isDialog,boolean isUserGesture,android.os.Message resultMsg){
                 if(tabs.size()>=BrowserPolicy.MAX_TABS){toast("Maximum 24 onglets");return false;}
                 WebView popup=new WebView(new android.content.MutableContextWrapper(MainActivity.this));popup.setBackgroundColor(Color.WHITE);configure(popup);
-                tabs.add(popup);select(popup);
+                BrowserWebState.openPopup(popup);tabs.add(popup);select(popup);
                 WebView.WebViewTransport transport=(WebView.WebViewTransport)resultMsg.obj;
                 transport.setWebView(popup);resultMsg.sendToTarget();
                 return true;
@@ -417,7 +417,7 @@ public class MainActivity extends Activity {
         }
         progress.setVisibility(View.GONE);refreshTabs();updatePageError();updateDesktopToggle();
         // Restored background tabs are lazy: only the selected tab loads over the network.
-        if(web.getUrl()==null&&BrowserWebState.alive(web)){beginNavigation(web);web.loadUrl(page);}
+        if(web.getUrl()==null&&BrowserWebState.alive(web)&&!BrowserWebState.pendingPopup(web)){beginNavigation(web);web.loadUrl(page);}
         saveTabs();
     }
     private void close(WebView web){
@@ -826,47 +826,10 @@ public class MainActivity extends Activity {
                         callback.finish("Clic effectué".equals(result),result);
                     });return;
                 }
-                case "type":{
-                    String selector=args.optString("selector","");
-                    String content=args.optString("text","");
-                    if(content.length()>8000){callback.finish(false,"Texte trop long");return;}
-                    final WebView target=current;
-                    final long document=BrowserWebState.documentVersion(target);
-                    String js=BrowserScripts.type(JSONObject.quote(selector),JSONObject.quote(content));
-                    target.evaluateJavascript(js,raw->{
-                        String result=fromJavascript(raw);
-                        if(callback.isLocal2()&&"Saisie effectuée".equals(result)){
-                            transferHandler.postDelayed(()->{
-                                if(!callback.isActive()||current!=target||document!=BrowserWebState.documentVersion(target)){
-                                    callback.finish(false,"Page modifiée après la saisie · résultat non confirmé.");return;
-                                }
-                                target.evaluateJavascript(BrowserScripts.valueMatches(JSONObject.quote(selector),JSONObject.quote(content)),value->{
-                                    boolean confirmed=callback.isActive()&&current==target&&document==BrowserWebState.documentVersion(target)&&"true".equals(value);
-                                    callback.finish(confirmed,confirmed?"Saisie confirmée par lecture du champ.":"Saisie exécutée mais valeur non confirmée · relis le champ avant une nouvelle action.");
-                                });
-                            },200L);
-                            return;
-                        }
-                        callback.finish("Saisie effectuée".equals(result),result);
-                    });return;
-                }
-                case "select_option":{
-                    String selector=args.optString("selector","");
-                    String value=args.optString("value","");
-                    String label=args.optString("label","");
-                    int index=args.has("index")?args.optInt("index",-1):-1;
-                    current.evaluateJavascript(BrowserScripts.select(JSONObject.quote(selector),JSONObject.quote(value),JSONObject.quote(label),index),raw->{
-                        String result=fromJavascript(raw);
-                        callback.finish(result.startsWith("Option sélectionnée"),result);
-                    });return;
-                }
-                case "check":{
-                    String selector=args.optString("selector","");
-                    current.evaluateJavascript(BrowserScripts.check(JSONObject.quote(selector),args.optBoolean("checked",true)),raw->{
-                        String result=fromJavascript(raw);
-                        callback.finish(result.startsWith("État"),result);
-                    });return;
-                }
+                case "type":
+                case "select_option":
+                case "check":
+                    BrowserFormAction.run(current,()->current,action,args,callback);return;
                 case "wait_for_element":{
                     waitForElement(current,args.optString("selector",""),Math.min(30000,Math.max(500,args.optInt("timeout_ms",10000))),callback);return;
                 }

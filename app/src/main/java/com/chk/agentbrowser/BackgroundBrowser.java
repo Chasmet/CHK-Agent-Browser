@@ -39,9 +39,11 @@ public final class BackgroundBrowser implements AgentClient.CommandHandler {
     private WebView current;
     private boolean shared;
     private final java.util.Map<WebView,String> failures=new java.util.WeakHashMap<>();
-    private boolean loading;
     private boolean closed;
-    private Runnable awaiting;
+    private final BrowserLoadQueue<WebView> loads=new BrowserLoadQueue<>(new BrowserLoadQueue.Timer(){
+        public void schedule(Runnable timer){main.postDelayed(timer,10000L);}
+        public void remove(Runnable timer){main.removeCallbacks(timer);}
+    });
     private Uri[] pendingUploadUris;
     private AgentClient.ResultCallback pendingUploadCallback;
     private String pendingUploadSelector="";
@@ -68,11 +70,14 @@ public final class BackgroundBrowser implements AgentClient.CommandHandler {
             if(web.getContext() instanceof android.content.MutableContextWrapper)
                 ((android.content.MutableContextWrapper)web.getContext()).setBaseContext(app);
             configureWebView(web);web.onResume();
+            if(BrowserWebState.pendingPopup(web))loads.begin(web,BrowserWebState.documentVersion(web)+1);
+            else if(web.getUrl()!=null&&!BrowserWebState.loaded(web)&&web.getProgress()<100)
+                loads.begin(web,BrowserWebState.documentVersion(web));
         }
         AgentVision.ensureMeasured(current);
     }
     SharedTabs releaseSharedTabs(){
-        closed=true;main.removeCallbacksAndMessages(null);
+        closed=true;loads.close();main.removeCallbacksAndMessages(null);
         downloads.cancel("Moteur web remplacé avant la confirmation du téléchargement.");
         SharedTabs state=new SharedTabs(new ArrayList<>(tabs),current);
         tabs.clear();current=null;return state;
@@ -103,7 +108,7 @@ public final class BackgroundBrowser implements AgentClient.CommandHandler {
             }
             @Override public void onPageStarted(WebView view,String url,Bitmap favicon){
                 BrowserWebState.remember(view,url);failures.remove(view);applyCookiePolicy(view,url);BrowserViewport.apply(app,view,url);
-                if(view==current)loading=true;
+                loads.started(view,BrowserWebState.documentVersion(view));
             }
             @Override public void onReceivedError(WebView web,WebResourceRequest request,android.webkit.WebResourceError error){
                 if(request.isForMainFrame())failures.put(web,"Erreur réseau "+error.getErrorCode()+" · "+error.getDescription());
@@ -114,7 +119,7 @@ public final class BackgroundBrowser implements AgentClient.CommandHandler {
             }
             @Override public boolean onRenderProcessGone(WebView dead,android.webkit.RenderProcessGoneDetail detail){
                 String url=BrowserWebState.url(dead);int index=tabs.indexOf(dead);boolean active=current==dead;
-                AgentClient.get(app).browserInterrupted();awaiting=null;loading=false;
+                loads.cancel(dead,"Onglet interrompu par Android. Aucune action envoyée.");AgentClient.get(app).browserInterrupted();
                 BrowserWebState.close(dead);dead.destroy();
                 if(index>=0){WebView replacement=createWebView();BrowserWebState.remember(replacement,url);tabs.set(index,replacement);if(active){current=replacement;saveLast(url);}}
                 return true;
@@ -123,11 +128,13 @@ public final class BackgroundBrowser implements AgentClient.CommandHandler {
                 if(!BrowserWebState.alive(view))return;
                 BrowserWebState.finished(view,url);
                 applyCookiePolicy(view,url);BrowserViewport.apply(app,view,url);
-                if(view==current){
-                    loading=false;
-                    saveLast(url);
-                    if(awaiting!=null){Runnable r=awaiting;awaiting=null;main.post(r);}
-                }
+                if(!BrowserWebState.loaded(view)||url==null||!url.equals(view.getUrl()))return;
+                if(view==current)saveLast(url);
+                long document=BrowserWebState.documentVersion(view);
+                main.post(()->{
+                    if(!closed&&BrowserWebState.alive(view)&&document==BrowserWebState.documentVersion(view))
+                        loads.ready(view,document);
+                });
             }
         });
         web.setWebChromeClient(new WebChromeClient(){
@@ -135,7 +142,8 @@ public final class BackgroundBrowser implements AgentClient.CommandHandler {
             @Override public void onGeolocationPermissionsShowPrompt(String origin,android.webkit.GeolocationPermissions.Callback callback){callback.invoke(origin,false,false);}
             @Override public boolean onCreateWindow(WebView view,boolean isDialog,boolean isUserGesture,android.os.Message resultMsg){
                 if(closed||tabs.size()>=BrowserPolicy.MAX_TABS)return false;
-                WebView popup=createWebView();tabs.add(popup);current=popup;
+                WebView popup=createWebView();BrowserWebState.openPopup(popup);tabs.add(popup);
+                loads.begin(popup,BrowserWebState.documentVersion(popup)+1);selectTab(popup);
                 WebView.WebViewTransport transport=(WebView.WebViewTransport)resultMsg.obj;
                 transport.setWebView(popup);resultMsg.sendToTarget();return true;
             }
@@ -205,36 +213,49 @@ public final class BackgroundBrowser implements AgentClient.CommandHandler {
     // The last visible URL is recorded by AgentService. Do not force a loadUrl
     // into this autonomous WebView: that could discard a pending form or upload.
     public void restore(){
-        if(closed || (current!=null && current.getUrl()!=null))return;
+        if(closed || (current!=null && (current.getUrl()!=null||BrowserWebState.pendingPopup(current))))return;
         String url=shared&&current!=null?BrowserWebState.url(current):
             app.getSharedPreferences(PREF,Context.MODE_PRIVATE).getString("last_page",DEFAULT_URL);
         if(!BrowserPolicy.publicUrl(url))url=DEFAULT_URL;
         if(current==null){current=createWebView();tabs.add(current);}
-        if(current.getUrl()==null&&!loading){loading=true;current.loadUrl(url);}
+        if(current.getUrl()==null&&!loads.loading(current)){loads.begin(current,BrowserWebState.documentVersion(current)+1);current.loadUrl(url);}
     }
     public String pageUrl(){return current==null||current.getUrl()==null?"":current.getUrl();}
     public String pageTitle(){return current==null||current.getTitle()==null?"":current.getTitle();}
 
     public void destroy(){
-        closed=true;main.removeCallbacksAndMessages(null);
+        closed=true;loads.close();main.removeCallbacksAndMessages(null);
         downloads.cancel("Moteur web remplacé avant la confirmation du téléchargement.");
         for(WebView web:new ArrayList<>(tabs)){try{BrowserWebState.close(web);web.stopLoading();web.destroy();}catch(Exception ignored){}}
         tabs.clear();current=null;
         if(pendingUploadCallback!=null)pendingUploadCallback.finish(false,"Moteur autonome arrêté pendant l'importation.");
         pendingUploadCallback=null;pendingUploadUris=null;pendingUploadWeb=null;
     }
+    private void selectTab(WebView web){
+        if(current!=web){WebView old=current;current=web;loads.deselect(old);}
+    }
     private void closeTab(WebView web){
         if(web==null||!tabs.contains(web))return;
+        loads.cancel(web,"Onglet fermé. Aucune action envoyée.");
         int index=tabs.indexOf(web);tabs.remove(web);try{BrowserWebState.close(web);web.destroy();}catch(Exception ignored){}
         if(current==web)current=tabs.isEmpty()?null:tabs.get(Math.max(0,Math.min(index-1,tabs.size()-1)));
         if(current==null&&!closed){current=createWebView();tabs.add(current);restore();}
         saveSharedTabs();
     }
-    private void afterLoad(Runnable task){
-        if(loading){
-            awaiting=task;
-            main.postDelayed(()->{if(awaiting==task){awaiting=null;task.run();}},10000L);
-        }else task.run();
+    private void afterLoad(AgentClient.ResultCallback callback,Runnable task){
+        WebView tab=current;
+        long document=loads.expected(tab,BrowserWebState.documentVersion(tab));
+        loads.submit(tab,()->{
+            if(!callback.isActive())return;
+            if(closed||!AgentClient.get(app).isAutonomous()||!AgentClient.get(app).commandEnabled(callback)
+                ||tab!=current||!BrowserWebState.alive(tab)||BrowserWebState.pendingPopup(tab)
+                ||document!=BrowserWebState.documentVersion(tab)){
+                callback.finish(false,"Onglet, page ou session modifiés. Aucune action envoyée.");return;
+            }
+            try{task.run();}catch(RuntimeException error){
+                callback.finish(false,"Action interrompue. Vérifier la page avant de recommencer.");
+            }
+        },reason->callback.finish(false,reason));
     }
 
     @Override public void onCommand(JSONObject command,AgentClient.ResultCallback callback){
@@ -263,9 +284,9 @@ public final class BackgroundBrowser implements AgentClient.CommandHandler {
                     if(target==null){callback.finish(false,"Onglet demandé introuvable ; liste les onglets avant de réessayer.");return;}
                     BrowserAutomation.execute(app,target,viewport,callback);return;
                 }
-                restore();afterLoad(()->BrowserAutomation.execute(app,current,viewport,callback));return;
+                restore();afterLoad(callback,()->BrowserAutomation.execute(app,current,viewport,callback));return;
             }
-            restore();afterLoad(()->DesktopCommands.execute(app,current,action,parameters,callback));return;
+            restore();afterLoad(callback,()->DesktopCommands.execute(app,current,action,parameters,callback));return;
         }
         if(WorkspaceCommands.handles(action)){if(!AgentClient.get(app).commandEnabled(callback)){callback.finish(false,"MCP désactivé");return;}WorkspaceCommands.run(app,action,args,callback);return;}
         if(PublicationJobs.ACTION_SUBMIT.equals(action)){
@@ -273,7 +294,7 @@ public final class BackgroundBrowser implements AgentClient.CommandHandler {
         }
         if(KeyboardCommands.handles(action,args)){
             if(KeyboardCommands.nativeTarget(command)){KeyboardCommands.run(app,null,action,args,callback);return;}
-            restore();afterLoad(()->KeyboardCommands.run(app,current,action,parameters,callback));return;
+            restore();afterLoad(callback,()->KeyboardCommands.run(app,current,action,parameters,callback));return;
         }
         if("open_url".equals(action)||"new_tab".equals(action)||"open_tab".equals(action)||"resume_visible_page".equals(action)){
             boolean resume="resume_visible_page".equals(action);
@@ -283,16 +304,21 @@ public final class BackgroundBrowser implements AgentClient.CommandHandler {
             if(url.length()>2000||!BrowserPolicy.publicUrl(url)){callback.finish(false,"URL HTTP ou HTTPS publique requise.");return;}
             if(create){
                 if(tabs.size()>=BrowserPolicy.MAX_TABS){callback.finish(false,"Maximum 24 onglets.");return;}
-                current=createWebView();tabs.add(current);
+                selectTab(createWebView());tabs.add(current);
             }else if(current==null){current=createWebView();tabs.add(current);}
             long before=BrowserWebState.documentVersion(current);WebView navigated=current;
-            loading=true;current.loadUrl(url);saveLast(url);
+            loads.begin(current,before+1);current.loadUrl(url);saveLast(url);
             if(shared){startNavigationCheck(navigated,before,callback);return;}
             callback.finish(true,(resume?"Adresse du navigateur visible reprise dans un nouvel onglet MCP (état des formulaires non transféré) : ":
                 create?"Nouvel onglet "+(tabs.size()-1)+" : ":"Navigation vers ")+url);return;
         }
+        // Tab management must not depend on the target page finishing its network requests.
+        if("tabs".equals(action)||"list_tabs".equals(action)||"switch_tab".equals(action)
+            ||"close_tab".equals(action)||"close_popup".equals(action)){
+            execute(action,parameters,callback);return;
+        }
         restore();
-        afterLoad(()->execute(action,parameters,callback));
+        afterLoad(callback,()->execute(action,parameters,callback));
     }
     private static String jsResult(String value){
         try{return new JSONArray("["+value+"]").getString(0);}catch(Exception ignored){return "";}
@@ -339,30 +365,19 @@ public final class BackgroundBrowser implements AgentClient.CommandHandler {
                     String selector=args.optString("selector","");
                     current.evaluateJavascript(BrowserScripts.click(JSONObject.quote(selector)),raw->{String text=jsResult(raw);cb.finish("Clic effectué".equals(text),text);});return;
                 }
-                case "type":{
-                    String selector=args.optString("selector",""),value=args.optString("text","");
-                    if(value.length()>8000){cb.finish(false,"Texte trop long.");return;}
-                    current.evaluateJavascript(BrowserScripts.type(JSONObject.quote(selector),JSONObject.quote(value)),raw->{String text=jsResult(raw);if(!"Saisie effectuée".equals(text)){cb.finish(false,text);return;}
-                        current.evaluateJavascript(BrowserScripts.valueMatches(JSONObject.quote(selector),JSONObject.quote(value)),
-                            proof->cb.finish("true".equals(proof),"true".equals(proof)?"Saisie vérifiée dans le champ.":"La page a refusé la valeur saisie."));});return;
-                }
-                case "select_option":{
-                    String selector=args.optString("selector",""),value=args.optString("value",""),label=args.optString("label","");
-                    int index=args.has("index")?args.optInt("index",-1):-1;
-                    current.evaluateJavascript(BrowserScripts.select(JSONObject.quote(selector),JSONObject.quote(value),JSONObject.quote(label),index),raw->{String text=jsResult(raw);cb.finish(text.startsWith("Option sélectionnée"),text);});return;
-                }
-                case "check":{
-                    current.evaluateJavascript(BrowserScripts.check(JSONObject.quote(args.optString("selector","")),args.optBoolean("checked",true)),raw->{String text=jsResult(raw);cb.finish(text.startsWith("État"),text);});return;
-                }
+                case "type":
+                case "select_option":
+                case "check":
+                    BrowserFormAction.run(current,()->current,action,args,cb);return;
                 case "wait_for_element":waitForElement(current,args.optString("selector",""),Math.min(30000,Math.max(500,args.optInt("timeout_ms",10000))),cb);return;
                 case "get_form":current.evaluateJavascript(BrowserScripts.getForm(),raw->cb.finish(true,jsResult(raw)));return;
                 case "get_page_status":current.evaluateJavascript(BrowserScripts.pageStatus(),raw->cb.finish(true,jsResult(raw)));return;
                 case "switch_tab":{
                     int index=BrowserTabIds.index(tabs,args,-1);
                     if(index<0||index>=tabs.size()){cb.finish(false,"Onglet introuvable.");return;}
-                    current=tabs.get(index);AgentVision.ensureMeasured(current);saveSharedTabs();
+                    selectTab(tabs.get(index));AgentVision.ensureMeasured(current);saveSharedTabs();
                     if(shared&&current.getUrl()==null){
-                        loading=false;restore();
+                        restore();
                     }
                     cb.finish(true,new JSONObject().put("selected",true).put("id",BrowserTabIds.id(current))
                         .put("tab_index",index).put("url",pageUrl()).put("page_loaded",BrowserWebState.loaded(current))

@@ -42,3 +42,6 @@ java -cp "$task_tmp" com.chk.agentbrowser.PdfCursorChecks
 
 javac -d "$task_tmp" "$browser_src/SessionPowerPolicy.java" validation/SessionPowerChecks.java
 java -cp "$task_tmp" com.chk.agentbrowser.SessionPowerChecks
+
+javac -d "$task_tmp" "$browser_src/BrowserLoadQueue.java" validation/BrowserLoadQueueChecks.java
+java -cp "$task_tmp" com.chk.agentbrowser.BrowserLoadQueueChecks

@@ -35,3 +35,20 @@ for(const property of ['disabled','busy','ignorePointer'])
 assert.equal(run({rect,viewport,hidden:true}).controls.length,0);
 assert.deepEqual(run({rect,viewport:{width:0,height:0}}).controls[0].bounds,{x:225,y:320,width:100,height:50});
 console.log('PASS: zoomed desktop/mobile viewport, visible clipping, disabled and hidden controls, legacy fallback');
+
+function fingerprint({n=72,visible=false,duplicate=false,interactive=false,caption='Heure',semantic=true}={}){
+  const label=n+' %';
+  const bar={innerText:label,getBoundingClientRect:()=>({width:50,height:25,top:visible?20:840,bottom:visible?45:865,left:0,right:50}),
+    closest:()=>interactive?{}:null,querySelector:()=>null};
+  const body={innerText:caption+'\n'+label+(duplicate?'\n'+label:''),querySelectorAll:q=>semantic&&q.includes('progressbar')?[bar]:[]};
+  const document={body,querySelectorAll:()=>[]};
+  return JSON.parse(vm.runInNewContext(source,{document,performance:{now:()=>1},innerWidth:390,innerHeight:780,
+    getComputedStyle:()=>({visibility:'visible',opacity:'1'}),scrollX:0,scrollY:0,location:{href:'https://fixture.example/'}}));
+}
+assert.deepEqual(fingerprint().progress_text,['Heure\n','']);
+assert.deepEqual(fingerprint().progress_text,fingerprint({n:73}).progress_text);
+assert.notEqual(fingerprint().text,fingerprint({n:73}).text);
+assert.notDeepEqual(fingerprint().progress_text,fingerprint({caption:'Annuler'}).progress_text);
+for(const cfg of [{visible:true},{duplicate:true},{interactive:true},{n:100},{semantic:false}])
+  assert.equal(fingerprint(cfg).progress_text,undefined);
+console.log('PASS: only isolated off-screen progress may vary, real text and completion remain strict');

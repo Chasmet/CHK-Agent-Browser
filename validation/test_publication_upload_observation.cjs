@@ -28,3 +28,15 @@ assert.equal(run([el('0 %'),el('0 %')]).state,'ambiguous');
 assert.equal(run([el('0 %',{},true)]).state,'not_observed');
 assert.equal(run([el('Importé')]).state,'not_observed');
 console.log('11 visible upload evidence fixtures passed.');
+for (const msg of ['100 % — Échec du traitement','100 % — Processing failed','100 % — Upload failed',
+    'Téléversement échoué','Erreur de téléversement','Le traitement a échoué', 'Importation échouée']) {
+  assert.equal(run([el(msg)]).state,'error_observed',msg);
+}
+assert.equal(run([el('100 %', {'aria-valuetext':'Échec du traitement','aria-valuenow':'100'})]).state,'error_observed');
+assert.equal(run([el('Envoi en cours')]).state,'processing_observed');
+assert.equal(run([el('Upload complete 100 %')]).state,'progress_completed_displayed');
+assert.equal(run([el('50 %'),el('Upload failed')]).state,'ambiguous');
+assert.equal(run([el('No upload error')]).state,'not_observed');
+assert.equal(run([el('Aucune erreur de téléversement')]).state,'not_observed');
+assert.equal(run([el('L’importation a échoué')]).state,'error_observed');
+console.log('14 upload failure and progress priority checks passed.');
