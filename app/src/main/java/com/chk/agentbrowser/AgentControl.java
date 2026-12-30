@@ -216,7 +216,15 @@ final class AgentControl {
                         }return;
                     }
                     if(tool.equals("pointer")){
-                        if(webTap)checkTap(fresh,input,!unchanged);
+                        if(webTap){
+                            try{checkTap(fresh,input,!unchanged);}
+                            catch(Exception refused){
+                                // Keep the pointer failure contract, including the final
+                                // observation and lease release. Never dispatch or replay.
+                                guarded.finish(false,message(refused));
+                                return;
+                            }
+                        }
                         input.put("expected_context",snapshot.context).put("expected_revision",fresh.getString("revision"));
                         AgentPointer.executeFromVerifiedControl(app,web,input,guarded);
                     }else{
