@@ -205,29 +205,107 @@ final class GlbDocument implements AutoCloseable {
         }
     }
 
+    private static final String MESHOPT = "EXT_meshopt_compression";
+
+    private static JSONObject meshopt(JSONObject item) {
+        JSONObject extensions = item.optJSONObject("extensions");
+        return extensions == null ? null : extensions.optJSONObject(MESHOPT);
+    }
+
+    private static boolean requiresMeshopt(JSONObject model) {
+        JSONArray extensions = model.optJSONArray("extensionsRequired");
+        if (extensions != null) for (int i = 0; i < extensions.length(); i++) {
+            if (MESHOPT.equals(extensions.optString(i))) return true;
+        }
+        return false;
+    }
+
+    private static void checkRange(JSONArray buffers, int index, long offset, long length)
+            throws IOException, JSONException {
+        if (buffers == null || index < 0 || index >= buffers.length() || offset < 0 || length <= 0
+                || offset > buffers.getJSONObject(index).getLong("byteLength") - length) {
+            throw new IOException("Plage binaire du GLB hors limites.");
+        }
+    }
+
     private static void checkBufferRanges(JSONObject model, long binaryLength) throws IOException, JSONException {
         JSONArray buffers = model.optJSONArray("buffers");
         JSONArray views = model.optJSONArray("bufferViews");
+        boolean required = requiresMeshopt(model);
+        boolean[] virtual = new boolean[buffers == null ? 0 : buffers.length()];
+        boolean[] used = new boolean[virtual.length];
         if (buffers != null) {
             for (int i = 0; i < buffers.length(); i++) {
                 JSONObject buffer = buffers.getJSONObject(i);
                 long length = buffer.getLong("byteLength");
-                if (length <= 0 || length > MAX_BYTES || (!buffer.has("uri")
-                        && (i != 0 || length > binaryLength || binaryLength - length > 3))) {
+                if (length <= 0 || length > MAX_BYTES)
                     throw new IOException("Taille du tampon GLB incohérente.");
+                if (!buffer.has("uri")) {
+                    if (i == 0) {
+                        if (length > binaryLength || binaryLength - length > 3)
+                            throw new IOException("Taille du tampon BIN incohérente.");
+                    } else {
+                        // EXT_meshopt_compression permits a buffer without bytes or URI
+                        // at index >= 1 when the extension is required. Every reference
+                        // to it must have a valid compressed source in a real buffer.
+                        if (!required) throw new IOException("Tampon GLB sans données.");
+                        virtual[i] = true;
+                    }
                 }
             }
         }
-        if (views == null) return;
-        for (int i = 0; i < views.length(); i++) {
+        long decoded = 0;
+        if (views != null) for (int i = 0; i < views.length(); i++) {
+            checkInterrupted();
             JSONObject view = views.getJSONObject(i);
             int index = view.getInt("buffer");
             long offset = view.optLong("byteOffset", 0);
             long length = view.getLong("byteLength");
-            if (buffers == null || index < 0 || index >= buffers.length() || offset < 0 || length <= 0
-                    || offset > buffers.getJSONObject(index).getLong("byteLength") - length) {
-                throw new IOException("Plage binaire du GLB hors limites.");
+            checkRange(buffers, index, offset, length);
+            JSONObject compression = meshopt(view);
+            JSONObject fallback = meshopt(buffers.getJSONObject(index));
+            if ((virtual[index] || fallback != null && fallback.optBoolean("fallback")) && compression == null)
+                throw new IOException("Tampon de secours Meshopt utilisé sans données compressées.");
+            if (virtual[index]) used[index] = true;
+            if (compression == null) continue;
+            int source = compression.getInt("buffer");
+            long sourceOffset = compression.optLong("byteOffset", 0);
+            long sourceLength = compression.getLong("byteLength");
+            checkRange(buffers, source, sourceOffset, sourceLength);
+            JSONObject sourceFallback = meshopt(buffers.getJSONObject(source));
+            if (virtual[source] || (sourceFallback != null && sourceFallback.optBoolean("fallback")))
+                throw new IOException("Source Meshopt absente ou virtuelle.");
+            // The common CHK GLB case uses the physical BIN chunk. A data URI is
+            // allowed for ordinary glTF resources, but verify the actual embedded
+            // source before passing a compressed pointer to native code.
+            if (source != 0 || buffers.getJSONObject(source).has("uri"))
+                throw new IOException("Source Meshopt non intégrée au bloc BIN du GLB.");
+            long stride = compression.getLong("byteStride");
+            long count = compression.getLong("count");
+            String mode = compression.getString("mode");
+            String filter = compression.optString("filter", "NONE");
+            if (stride <= 0 || stride > 256 || count <= 0 || count > MAX_BYTES / stride
+                    || count * stride != length || view.has("byteStride") && view.getLong("byteStride") != stride)
+                throw new IOException("Dimensions des données Meshopt incohérentes.");
+            if ("ATTRIBUTES".equals(mode)) {
+                if (stride % 4 != 0 || !("NONE".equals(filter)
+                        || "OCTAHEDRAL".equals(filter) && (stride == 4 || stride == 8)
+                        || "QUATERNION".equals(filter) && stride == 8
+                        || "EXPONENTIAL".equals(filter)))
+                    throw new IOException("Attributs ou filtre Meshopt non pris en charge.");
+            } else if ("TRIANGLES".equals(mode) || "INDICES".equals(mode)) {
+                if ((stride != 2 && stride != 4) || !"NONE".equals(filter)
+                        || "TRIANGLES".equals(mode) && count % 3 != 0)
+                    throw new IOException("Indices Meshopt incohérents.");
+            } else {
+                throw new IOException("Mode Meshopt inconnu.");
             }
+            decoded += length;
+            if (decoded > MAX_BYTES * 2)
+                throw new IOException("Données Meshopt décompressées supérieures à 256 Mio.");
+        }
+        for (int i = 0; i < virtual.length; i++) {
+            if (virtual[i] && !used[i]) throw new IOException("Tampon GLB absent et non référencé.");
         }
     }
 

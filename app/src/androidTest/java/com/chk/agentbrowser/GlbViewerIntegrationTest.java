@@ -740,6 +740,108 @@ public final class GlbViewerIntegrationTest {
     }
 
     /** A complete glTF 2.0 binary, including all geometry, PNG bytes and animation buffers. */
+    /** Lossless Meshopt encoding of the fixture's positions, indices and animation keys.
+     * Generated with meshoptimizer 0.20, then embedded in the physical BIN chunk.
+     * The decoded buffer has no URI and its original accessors must use Meshopt. */
+    private static byte[] meshoptGlb(String defect) throws Exception {
+        byte[] source = texturedAnimatedGlb();
+        ByteBuffer in = ByteBuffer.wrap(source).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+        int jsonLength = in.getInt(12);
+        JSONObject model = new JSONObject(new String(source, 20, jsonLength, StandardCharsets.UTF_8).trim());
+        JSONArray buffers = model.getJSONArray("buffers");
+        int binaryLength = in.getInt(20 + jsonLength);
+        byte[] bin = java.util.Arrays.copyOfRange(source, 28 + jsonLength, 28 + jsonLength + binaryLength);
+        // Keep the remaining attributes and PNG intact but poison the original
+        // position and translation data so only the compressed streams can work.
+        java.util.Arrays.fill(bin, 0, 48, (byte) 0);
+        java.util.Arrays.fill(bin, 128, 140, (byte) 0);
+        java.util.Arrays.fill(bin, 152, 188, (byte) 0);
+        ByteArrayOutputStream data = new ByteArrayOutputStream();
+        data.write(bin);
+        model.getJSONArray("extensionsUsed").put("EXT_meshopt_compression");
+        model.put("extensionsRequired", new JSONArray().put("EXT_meshopt_compression"));
+        buffers.put(new JSONObject().put("byteLength", 96)
+                .put("extensions", new JSONObject().put("EXT_meshopt_compression", new JSONObject().put("fallback", true))));
+        JSONArray views = model.getJSONArray("bufferViews");
+        String[] payloads = {
+            "a00000000133000000ffff000000010c000000ff000000000000000000000000000000000000000000000000000080bf000080bf00000000",
+            "a0000000013c000000ffff00000000000000000000000000000000000000000000000000000000000000bf0000000000000000",
+            "d100040406080400000000"
+        };
+        for (int i = 0; i < payloads.length; i++) {
+            while (data.size() % 4 != 0) data.write(0);
+            String encoded = payloads[i];
+            int start = data.size();
+            for (int b = 0; b < encoded.length(); b += 2)
+                data.write(Integer.parseInt(encoded.substring(b, b + 2), 16));
+            JSONObject compression = new JSONObject().put("buffer", 0).put("byteOffset", start)
+                    .put("byteLength", encoded.length() / 2).put("byteStride", i == 2 ? 2 : 12)
+                    .put("count", i == 0 ? 4 : i == 1 ? 3 : 6).put("mode", i == 2 ? "INDICES" : "ATTRIBUTES");
+            views.getJSONObject(i == 0 ? 0 : i == 1 ? 5 : 3).put("buffer", 1).put("byteOffset", i == 0 ? 0 : i == 1 ? 48 : 84)
+                    .put("extensions", new JSONObject().put("EXT_meshopt_compression", compression));
+        }
+        buffers.getJSONObject(0).put("byteLength", data.size());
+        JSONObject first = views.getJSONObject(0).getJSONObject("extensions").getJSONObject("EXT_meshopt_compression");
+        switch (defect) {
+            case "not_required": model.remove("extensionsRequired"); break;
+            case "missing_compression": views.getJSONObject(0).remove("extensions"); break;
+            case "virtual_source": first.put("buffer", 1).put("byteOffset", 0); break;
+            case "bad_range": first.put("byteOffset", data.size()); break;
+            case "bad_count": first.put("count", 999999999L); break;
+            case "bad_filter": first.put("filter","QUATERNION"); break;
+            case "bad_mode": first.put("mode","UNKNOWN"); break;
+            case "short_fallback": buffers.getJSONObject(1).put("byteLength", 48); break;
+        }
+        while (data.size() % 4 != 0) data.write(0);
+        byte[] json = model.toString().getBytes(StandardCharsets.UTF_8);
+        int padded = (json.length + 3) & ~3;
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        DataOutputStream out = new DataOutputStream(bytes);
+        littleInt(out, 0x46546c67);
+        littleInt(out, 2);
+        littleInt(out, 28 + padded + data.size());
+        littleInt(out, padded);
+        littleInt(out, 0x4e4f534a);
+        out.write(json);
+        for (int i = json.length; i < padded; i++) out.writeByte(' ');
+        littleInt(out, data.size());
+        littleInt(out, 0x004e4942);
+        out.write(data.toByteArray());
+        out.flush();
+        return bytes.toByteArray();
+    }
+
+    @Test public void meshoptFallbackRendersTexturesAndAnimationOffscreen() throws Exception {
+        File file = File.createTempFile("glb-meshopt-", ".glb", app.getCacheDir());
+        try {
+            write(file, meshoptGlb(""));
+            String original = WorkspaceTransfer.hash(file);
+            JSONObject args = new JSONObject().put("width",384).put("height",320)
+                    .put("test_animation",true);
+            JSONObject first = GlbOffscreen.render(app,file,args);
+            assertTrue(first.getBoolean("animation_verified"));
+            Pixels left = offscreenProof(first, "meshopt-0");
+            assertTexture(left);
+            JSONObject next = GlbOffscreen.render(app,file,args.put("time_s",1).put("test_animation",false));
+            Pixels right = offscreenProof(next, "meshopt-1");
+            assertTexture(right);
+            assertTrue("La translation animée doit modifier la position du modèle", right.centerX() > left.centerX() + 20);
+            assertEquals(original,WorkspaceTransfer.hash(file));
+        } finally { file.delete(); }
+    }
+
+    @Test public void rejectsInvalidMeshoptBeforeNativeDecoding() throws Exception {
+        File file = File.createTempFile("glb-meshopt-invalid-", ".glb", app.getCacheDir());
+        try {
+            for (String defect : new String[]{"not_required","missing_compression","virtual_source","bad_range",
+                    "bad_count","bad_filter","bad_mode","short_fallback"}) {
+                write(file, meshoptGlb(defect));
+                try (GlbDocument ignored = GlbDocument.readLocal(file)) { fail("Accepted " + defect); }
+                catch (java.io.IOException expected) { assertNotNull(expected.getMessage()); }
+            }
+        } finally { file.delete(); }
+    }
+
     private static byte[] texturedAnimatedGlb() throws Exception {
         return texturedGlb(true);
     }
