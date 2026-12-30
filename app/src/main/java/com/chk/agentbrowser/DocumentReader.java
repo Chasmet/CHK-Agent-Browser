@@ -69,11 +69,25 @@ public final class DocumentReader {
     static JSONObject pageText(JSONObject result,int offset)throws Exception{
         String content=result.optString("text","");
         int start=Math.min(content.length(),Math.max(0,offset));
-        int end=Math.min(content.length(),start+MAX_TEXT);
+        int end=PdfCursor.textEnd(content,start,MAX_TEXT);
         result.put("text",content.substring(start,end));
         result.put("next_offset",end<content.length()?end:-1);
         if(content.isEmpty())result.put("warning","Aucun texte identifié: image possiblement illisible, chiffrée ou résolution insuffisante.");
         return result;
+    }
+    static JSONObject pdfStream(Context app,File file,long offset)throws Exception{
+        PdfCursor cursor=new PdfCursor(offset);
+        long size=file.length(),updated=file.lastModified();
+        JSONObject block=readPdf(app,file,cursor.page,MAX_PAGES_PER_CALL);
+        if(size!=file.length()||updated!=file.lastModified())
+            throw new IOException("PDF modifié pendant la lecture. Recommencer à zéro.");
+        String text=block.getString("text");
+        if(cursor.position>text.length()||(cursor.position<text.length()&&Character.isLowSurrogate(text.charAt(cursor.position))))
+            throw new IOException("Position PDF invalide. Utiliser le dernier next_offset.");
+        pageText(block,cursor.position);
+        long next=cursor.next(block.getInt("next_offset"),block.getInt("next_page"));
+        return block.put("offset",offset).put("next_offset",next).put("has_more",next>=0)
+            .put("size",size).put("updated",updated);
     }
     static JSONObject readPdf(Context app,File f,int page,int count)throws Exception{
         if(f.length()>MAX_PDF_BYTES)throw new IOException("PDF supérieur à 20 Mo: utilisez un fichier plus petit.");

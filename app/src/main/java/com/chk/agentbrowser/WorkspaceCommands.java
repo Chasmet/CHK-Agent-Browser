@@ -17,6 +17,7 @@ public final class WorkspaceCommands {
     public static void run(Context context,String action,JSONObject args,AgentClient.ResultCallback cb){
         if(!cb.isActive())return;
         Context app=context.getApplicationContext();
+        if(action.equals("files_download")){BrowserDownloads.workspace(app,args,cb);return;}
         if(action.equals("media_analyze_audio")||action.equals("media_listen")||action.equals("media_audio_capabilities")){
             try{AgentHearing.execute(app,new JSONObject(args.toString()).put("operation",action.equals("media_listen")?"listen":action.equals("media_analyze_audio")?"analyze":"capabilities"),cb);}
             catch(Exception e){finish(cb,false,e.getMessage());}return;
@@ -133,7 +134,7 @@ public final class WorkspaceCommands {
                 case "publication_list":
                 case "publication_cancel":
                     result=PublicationJobs.command(app,action,args);break;
-                case "workspace_status":result=new JSONObject().put("storage","private_phone").put("files",true).put("notes",true).put("video_editor",true).put("media_inspection",true).put("media_converter",MediaConverter.deviceSupported()).put("media_converter_min_sdk",24).put("workspace_version",WorkspaceCapabilities.VERSION).put("capabilities_action","files_capabilities").put("health",WorkspaceHealth.cached(app)).put("resumable_transfers",true).put("sha256_verification",true).put("transfer_chunk_bytes",WorkspaceTransfer.UPLOAD_CHUNK).put("export_chunk_bytes",WorkspaceTransfer.CHUNK).put("archives",true).put("document_creation","pdf,docx,xlsx,pptx,json,csv,txt").put("external_roots",ExternalFiles.grants(app)).put("local2",browserStatus).put("document_reader_version",2).put("pdf_text_extraction",true).put("scanned_pdf_ocr",true).put("docx_text_extraction",true).put("xlsx_value_extraction",true).put("pptx_text_extraction",true).put("image_ocr",true).put("speech_to_text",true).put("audio_languages","fr,en").put("audio_local_only",true).put("trash",true).put("revision_guard",true).put("max_remote_file_bytes",TransferLimits.MAX_FILE_BYTES).put("max_local_file_bytes",WorkspaceStore.MAX_IMPORT).put("large_files_native_stream",true).put("max_file_bytes",TransferLimits.MAX_FILE_BYTES);break;
+                case "workspace_status":result=new JSONObject().put("storage","private_phone").put("files",true).put("notes",true).put("video_editor",true).put("media_inspection",true).put("media_converter",MediaConverter.deviceSupported()).put("media_converter_min_sdk",24).put("workspace_version",WorkspaceCapabilities.VERSION).put("capabilities_action","files_capabilities").put("health",WorkspaceHealth.cached(app)).put("resumable_transfers",true).put("sha256_verification",true).put("transfer_chunk_bytes",WorkspaceTransfer.UPLOAD_CHUNK).put("export_chunk_bytes",WorkspaceTransfer.CHUNK).put("archives",true).put("document_creation","pdf,docx,xlsx,pptx,json,csv,txt").put("external_roots",ExternalFiles.grants(app)).put("local2",browserStatus).put("document_reader_version",3).put("pdf_cursor",true).put("direct_https_download",true).put("storage_audit",true).put("trash_review",true).put("max_export_chunk_bytes",WorkspaceTransfer.MAX_EXPORT_CHUNK).put("pdf_text_extraction",true).put("scanned_pdf_ocr",true).put("docx_text_extraction",true).put("xlsx_value_extraction",true).put("pptx_text_extraction",true).put("image_ocr",true).put("speech_to_text",true).put("audio_languages","fr,en").put("audio_local_only",true).put("trash",true).put("revision_guard",true).put("max_remote_file_bytes",TransferLimits.MAX_FILE_BYTES).put("max_local_file_bytes",WorkspaceStore.MAX_IMPORT).put("large_files_native_stream",true).put("max_file_bytes",TransferLimits.MAX_FILE_BYTES);break;
                 case "document_read":result=DocumentReader.readFile(app,path,args.optInt("page",1),args.optInt("page_count",8),args.optInt("offset",0));break;
                 case "document_page":result=DocumentReader.pdfPreview(app,s.file(path),args.optInt("page",0));break;
                 case "media_model_status":result=MediaTranscriber.modelStatus(app);break;
@@ -159,7 +160,9 @@ public final class WorkspaceCommands {
                     break;
                 case "files_edit_text":result=s.editText(path,args.getString("text"),args.getString("expected_sha256"));break;
                 case "files_read_text":JSONObject type=FileFormats.detect(app,path);String kind=type.getString("kind");
-                    if(kind.equals("text"))result=FileContent.page(app,path,args.optInt("offset",0));
+                    if("pdf".equals(type.optString("format"))&&!args.has("page")&&!args.has("page_count"))
+                        result=DocumentReader.pdfStream(app,s.file(path),args.optLong("offset",0)).put("path",path).put("detected",type);
+                    else if(kind.equals("text"))result=FileContent.page(app,path,args.optInt("offset",0));
                     else if(kind.equals("image"))result=DocumentReader.pageText(DocumentReader.readImage(s.file(path)),args.optInt("offset",0));
                     else if(kind.equals("audio")||kind.equals("media"))result=MediaTranscriber.transcribe(app,path,"fr",120);
                     else result=UniversalFiles.preview(app,path,args);break;
@@ -169,7 +172,9 @@ public final class WorkspaceCommands {
                 case "files_preview":JSONObject info=FileFormats.detect(app,path);result=info.optString("kind").equals("image")?s.preview(path):info.optString("format").equals("pdf")&&!args.optString("view").equals("text")?DocumentReader.pdfPreview(app,s.file(path),args.optInt("page",0)):UniversalFiles.preview(app,path,args);break;
                 case "files_move":s.move(path,args.getString("destination"));result=new JSONObject().put("path",args.getString("destination"));break;
                 case "files_trash":result=new JSONObject().put("trash_id",s.trash(path));break;
-                case "files_trash_list":result=s.trashList();break;
+                case "files_trash_list":result=WorkspaceTrash.legacy(s.trashEntries());break;
+                case "files_trash_manage":result=WorkspaceTrash.command(app,s,args);break;
+                case "files_audit":result=WorkspaceAudit.command(app,args);break;
                 case "files_restore":s.restore(args.getString("id"));result=new JSONObject().put("restored",true);break;
                 case "notes_list":result=s.notesFiltered(args.optString("query",""),args.optBoolean("deleted",false),
                     args.has("folder_id")?args.optString("folder_id"):null,args.optBoolean("pinned_only",false),args.optInt("offset",0));break;

@@ -35,10 +35,42 @@ final class BrowserDownloads {
     static void start(Context context,String url,String userAgent,String mime,JSONObject args,AgentClient.ResultCallback cb){
         begin(context,url,userAgent,mime,args,cb,false,-1);
     }
+    /** Workspace-only route. No WebView, site cookies or file bytes in MCP. */
+    static void workspace(Context context, JSONObject args, AgentClient.ResultCallback cb) {
+        Context app=context.getApplicationContext();
+        STARTS.execute(()->{
+            if(!cb.isActive())return;
+            try{
+                String op=args.getString("operation"),id=args.getString("id");
+                if(!id.matches("[A-Za-z0-9_-]{1,80}"))throw new Exception("Identifiant de téléchargement invalide.");
+                if("status".equals(op)||"cancel".equals(op)){
+                    JSONObject row=WorkspaceDownload.status(app,id);
+                    if("status".equals(op)||"cancelled".equals(row.optString("state")))finish(cb,true,row);
+                    else cancel(app,id,cb);
+                    return;
+                }
+                if(!"start".equals(op))throw new Exception("Utilise start, status ou cancel.");
+                String path=args.getString("workspace_path");
+                if(path.isEmpty())throw new Exception("Destination Fichiers requise.");
+                long size=-1;
+                if(args.has("size")){
+                    if(!args.getString("size").matches("[1-9][0-9]{0,9}"))throw new Exception("Taille attendue invalide.");
+                    size=args.getLong("size");
+                    TransferLimits.checkSize(size);
+                }
+                JSONObject request=new JSONObject().put("id",id).put("workspace_path",path)
+                    .put("sha256",args.optString("sha256","").toLowerCase(java.util.Locale.ROOT));
+                begin(app,args.getString("url"),null,null,request,cb,false,size,true);
+            }catch(Exception e){finish(cb,false,new JSONObject(),e.getMessage());}
+        });
+    }
     private static void begin(Context context,String url,String userAgent,String mime,JSONObject args,AgentClient.ResultCallback cb,boolean manual,long length){
+        begin(context,url,userAgent,mime,args,cb,manual,length,false);
+    }
+    private static void begin(Context context,String url,String userAgent,String mime,JSONObject args,AgentClient.ResultCallback cb,boolean manual,long length,boolean direct){
         if(!(manual?BrowserPolicy.webUrl(url):BrowserPolicy.publicUrl(url))){cb.finish(false,"Adresse de téléchargement HTTP/HTTPS publique requise.");return;}
         final Context app=context.getApplicationContext();
-        final String cookies=CookieManager.getInstance().getCookie(url);
+        final String cookies=direct?null:CookieManager.getInstance().getCookie(url);
         STARTS.execute(()->{
             try{
                 if(!cb.isActive())return;
@@ -48,19 +80,32 @@ final class BrowserDownloads {
                 String expected=args.optString("sha256","");
                 if(!expected.isEmpty()&&!expected.matches("[a-f0-9]{64}"))throw new Exception("SHA-256 attendu invalide.");
                 String fingerprint=AgentVision.digest(url+"\n"+path+"\n"+mime+"\n"+expected+"\n"+args.optString("filename",""));
+                if(direct)fingerprint=AgentVision.digest("workspace-v1:"+length+":"+fingerprint);
                 if(journal.isFile()){
                     if(!DownloadJournal.read(journal).getString("fingerprint").equals(fingerprint))throw new Exception("Identifiant de téléchargement déjà utilisé pour une autre demande.");
-                    finish(cb,true,status(app,id));return;
+                    finish(cb,true,direct?WorkspaceDownload.status(app,id):status(app,id));return;
                 }
+                if(direct)WorkspaceDownload.validateSource(url);
                 if(!path.isEmpty()){
                     File target=new WorkspaceStore(app).file(path);
-                    if(target.exists()||!target.getParentFile().isDirectory())throw new Exception("Destination Studio existante ou dossier absent.");
+                    if(target.exists()||!target.getParentFile().isDirectory())throw new Exception("Destination existante ou dossier absent.");
                 }
                 File root=app.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS);
                 if(root==null||!root.isDirectory()&&!root.mkdirs())throw new Exception("Stockage des téléchargements indisponible.");
                 if(length>0)TransferLimits.checkSize(length);
                 TransferLimits.requireSpace(root,Math.max(0,length));
-                String requested=args.optString("filename",android.webkit.URLUtil.guessFileName(url,null,mime));
+                if(direct){
+                    WorkspaceStore store=new WorkspaceStore(app);
+                    File target=store.file(path);
+                    WorkspaceDownload.preflight(root,target,length);
+                    DownloadJournal.recover(app);
+                    for(JSONObject pending:DownloadJournal.snapshot()){
+                        if(DownloadJournal.terminal(pending.optString("state"))||pending.optString("workspace_path").isEmpty())continue;
+                        if(target.equals(store.file(pending.getString("workspace_path"))))
+                            throw new Exception("Destination déjà réservée par un transfert actif.");
+                    }
+                }
+                String requested=direct?"chk-import-"+UUID.randomUUID()+".part":args.optString("filename",android.webkit.URLUtil.guessFileName(url,null,mime));
                 java.util.Set<String> reserved=new java.util.HashSet<>();
                 DownloadManager manager=(DownloadManager)app.getSystemService(Context.DOWNLOAD_SERVICE);
                 // Failed Android entries can continue to reserve the old filename.
@@ -84,15 +129,18 @@ final class BrowserDownloads {
                     .put("mime",mime==null?"":mime).put("created_at",System.currentTimeMillis()).put("size_limit",TransferLimits.MAX_FILE_BYTES);
                 // A crash between enqueue and acknowledgment is uncertain, never a reason to enqueue twice.
                 DownloadManager.Request request=new DownloadManager.Request(Uri.parse(url));
-                request.setTitle(name);
-                request.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
+                if(direct)state.put("direct_workspace",true).put("expected_size",length).put("display_name",new File(path).getName())
+                    .put("bytes_received",0L).put("percent",length>0?0:-1).put("bytes_per_second",0L).put("eta_seconds",-1L);
+                request.setTitle(state.optString("display_name",name));
+                request.setNotificationVisibility(direct?DownloadManager.Request.VISIBILITY_VISIBLE:DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
                 request.setDestinationInExternalFilesDir(app,Environment.DIRECTORY_DOWNLOADS,name);
                 if(mime!=null&&!mime.isEmpty())request.setMimeType(mime);
                 request.addRequestHeader("User-Agent",userAgent==null?"CHK-Agent-Browser":userAgent);
                 if(cookies!=null&&!cookies.isEmpty())request.addRequestHeader("Cookie",cookies);
-                if("assets.grok.com".equalsIgnoreCase(Uri.parse(url).getHost())){
+                if(!direct&&"assets.grok.com".equalsIgnoreCase(Uri.parse(url).getHost())){
                     request.addRequestHeader("Referer","https://grok.com/");request.addRequestHeader("Origin","https://grok.com");
                 }
+                if(!cb.isActive())return;
                 DownloadJournal.save(journal,state);
                 long nativeId;
                 try{nativeId=manager.enqueue(request);}
@@ -139,12 +187,20 @@ final class BrowserDownloads {
                 DownloadJournal.save(journal,state);
                 return publicState(state);
             }
+            long expectedSize=state.optLong("expected_size",-1);
+            if(expectedSize>0&&(received>expectedSize||total>0&&total!=expectedSize)){
+                manager.remove(state.getLong("download_id"));throw new Exception("Taille du téléchargement différente de celle demandée.");
+            }
             if(total>TransferLimits.MAX_FILE_BYTES||received>TransferLimits.MAX_FILE_BYTES){
                 manager.remove(state.getLong("download_id"));throw new Exception("Téléchargement supérieur à 6 Go.");
             }
             if(status!=DownloadManager.STATUS_SUCCESSFUL){
                 state.put("state","downloading").put("phase",status==DownloadManager.STATUS_PAUSED?"waiting":status==DownloadManager.STATUS_PENDING?"pending":"running");
                 if(status==DownloadManager.STATUS_PAUSED)state.put("reason",waiting(reason));
+                if(state.optBoolean("direct_workspace")){
+                    if(total<=0&&expectedSize>0)state.put("bytes_total",expectedSize);
+                    WorkspaceDownload.updateRate(state);
+                }
                 if("downloading".equals(latest.optString("state")))DownloadJournal.publish(state);
                 return publicState(state);
             }
@@ -155,6 +211,11 @@ final class BrowserDownloads {
         File source=new File(app.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS),state.getString("filename"));
         if(!source.isFile()||source.length()<=0||total>=0&&source.length()!=total)throw new Exception("Fichier téléchargé absent, vide ou incomplet.");
         TransferLimits.checkSize(source.length());
+        if(state.optBoolean("direct_workspace")){
+            JSONObject result=WorkspaceDownload.publish(app,journal,state,source);
+            WorkspaceDownload.cleanup(app,state);
+            return result;
+        }
         long size=source.length(),modified=source.lastModified();
         String mime=state.optString("mime","");String filename=state.getString("filename").toLowerCase(java.util.Locale.ROOT);
         if(mime.equals("video/mp4")||filename.endsWith(".mp4")||state.optString("workspace_path","").toLowerCase(java.util.Locale.ROOT).endsWith(".mp4")){
@@ -183,6 +244,7 @@ final class BrowserDownloads {
         DownloadJournal.save(journal,state);return publicState(state);
         }catch(Exception e){
             fail(app,id,e,true);
+            if(!"completed".equals(state.optString("state")))WorkspaceDownload.cleanup(app,state);
             throw e;
         }finally{VERIFYING.remove(id);}
     }
@@ -235,6 +297,7 @@ final class BrowserDownloads {
         Context app=c.getApplicationContext();
         STARTS.execute(()->{
             try{
+                if(!cb.isActive())return;
                 synchronized(DownloadJournal.class){
                     File file=DownloadJournal.file(app,id);JSONObject s=DownloadJournal.read(file);
                     if(!"downloading".equals(s.getString("state"))||VERIFYING.contains(id))throw new Exception("Ce transfert est déjà arrêté ou en vérification.");

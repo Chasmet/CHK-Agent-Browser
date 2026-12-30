@@ -123,6 +123,80 @@ class AndroidAutonomyTest(unittest.TestCase):
         self.assertEqual(self.phone.offsets, [0, 49152, 98304])
         self.assertEqual(self.phone.files["media.bin"], data)
 
+    def test_large_transfer_cap_and_storage_boundaries(self):
+        self.assertEqual(android_transfers.MAX_BYTES, 6_000_000_000)
+        self.assertEqual(android_transfers.RESERVE_BYTES, 64*1024*1024)
+        # Simulate the largest legal metadata without allocating 6 GB on CI.
+        with patch.object(android_transfers, "request") as request, patch.object(android_transfers.shutil, "disk_usage") as disk:
+            request.return_value = dict(size=6_000_000_000, updated=1, sha256="d"*64)
+            disk.return_value.free = 6_000_000_000 + android_transfers.RESERVE_BYTES - 1
+            self.command("start", direction="to_pc", source="file", destination="file")
+            self.assertIn("Espace libre", self.wait()["error"])
+            request.return_value["size"] += 1
+            self.command("resume")
+            self.assertIn("Métadonnées", self.wait()["error"])
+            self.assertEqual(disk.call_count, 1)
+            self.assertFalse((self.root/"file").exists())
+
+    def test_resume_download_reserves_only_remainder_with_modern_blocks(self):
+        payload = b"example"*5000
+        offsets = []
+
+        def response(queue, op, args):
+            if op == "files_hash":
+                return dict(size=len(payload), updated=4, sha256=hashlib.sha256(payload).hexdigest())
+            self.assertEqual(op, "files_transfer_read")
+            self.assertEqual(args["max_bytes"], 14336)
+            offset = args["offset"]
+            offsets.append(offset)
+            if len(offsets) == 2:
+                raise ValueError("Interruption simulée")
+            block = payload[offset:offset+args["max_bytes"]]
+            return dict(offset=offset, base64=base64.b64encode(block).decode(), chunk_sha256=hashlib.sha256(block).hexdigest())
+
+        with patch.object(android_transfers, "request", side_effect=response):
+            self.command("start", direction="to_pc", source="file", destination="file")
+            state = self.wait()
+            self.assertEqual(state["state"], "paused")
+            self.assertEqual(state["received"], 14336)
+            with patch.object(android_transfers.shutil, "disk_usage") as disk:
+                disk.return_value.free = android_transfers.RESERVE_BYTES + len(payload) - 14336
+                self.command("resume")
+                self.assertEqual(self.wait()["state"], "completed")
+            self.assertEqual(offsets, [0, 14336, 14336, 28672])
+            self.assertEqual((self.root/"file").read_bytes(), payload)
+
+    def test_concurrent_downloads_account_for_each_others_remaining_bytes(self):
+        with patch.object(android_transfers.shutil, "disk_usage") as disk, patch.dict(android_transfers._remaining, clear=True):
+            disk.return_value.free = android_transfers.RESERVE_BYTES + 100
+            android_transfers._reserve(self.root/"first", 80)
+            with self.assertRaises(ValueError):
+                android_transfers._reserve(self.root/"second", 21)
+            android_transfers._reserve(self.root/"first", 50)
+            android_transfers._reserve(self.root/"second", 50)
+
+    def test_committed_legacy_reply_requires_matching_file_on_android(self):
+        data = b"original"
+        (self.root/"source.bin").write_bytes(data)
+        self.phone.transfers["test"] = dict(data=data, state="committed")
+        self.phone.files["media.bin"] = b"modified"
+        self.command("start", direction="to_android", source="source.bin", destination="media.bin")
+        self.assertEqual(self.wait()["state"], "paused")
+        self.phone.files["media.bin"] = data
+        self.command("resume")
+        result = self.wait()
+        self.assertEqual(result["state"], "completed")
+        self.assertTrue(result["verified"])
+        self.assertEqual(self.phone.offsets, [])
+
+    def test_inconsistent_commit_receipt_never_counts_as_verified(self):
+        state = dict(id="test", destination="data", size=123, sha256="f"*64)
+        receipt = dict(state="committed", verified=True, path="data", size=123, sha256="f"*64)
+        for error in (dict(size=124), dict(verified=False), dict(path="elsewhere"),
+                      dict(sha256="0"*64), dict(id="other"), dict(state="receiving")):
+            with self.assertRaises(ValueError):
+                android_transfers._verify_receipt(self.phone, state, {**receipt, **error})
+
     def test_changed_source_is_rejected_on_resume(self):
         (self.root/"source.bin").write_bytes(b"old"*20000)
         self.phone.lose_ack = True

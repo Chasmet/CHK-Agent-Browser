@@ -36,3 +36,6 @@ node validation/test_scheduled_receipt.cjs
 node validation/test_publication_upload_observation.cjs
 node validation/test_draft_batch.cjs
 node validation/test_youtube_shorts.cjs
+
+javac -d "$task_tmp" "$browser_src/PdfCursor.java" validation/PdfCursorChecks.java
+java -cp "$task_tmp" com.chk.agentbrowser.PdfCursorChecks

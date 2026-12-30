@@ -169,7 +169,7 @@ final class BrowserTransfers {
         Row(JSONObject item,boolean up){
             data=item;upload=up;id=item.optString("id");host=item.optString("host");
             state=item.optString(up?"phase":"state");time=item.optLong(up?"updated":"created_at");
-            name=item.optString(up?"name":"filename","Fichier");
+            name=item.optString("display_name",item.optString(up?"name":"filename","Fichier"));
             active=up?item.optBoolean("active"):!DownloadJournal.terminal(state);
             done="completed".equals(state);problem="failed".equals(state)||"unknown".equals(state);
             if(up){
@@ -178,7 +178,7 @@ final class BrowserTransfers {
                 return;
             }
             long count=item.optLong("bytes_received",0),total=item.optLong("bytes_total",-1);
-            percent=done?100:TransferMeter.percent(count,total);
+            percent=done?100:item.has("check_percent")?item.optInt("check_percent",-1):TransferMeter.percent(count,total);
             String phase=item.optString("phase");
             String reason=item.optString("reason");
             if(done)label="Terminé · fichier vérifié";
@@ -349,8 +349,13 @@ final class BrowserTransfers {
         boolean range=row.id.startsWith("range-")&&!row.data.has("download_id");
         if(!row.upload){
             if(row.done){
-                options.add("Importer dans Fichiers…");
-                handlers.add(()->{if(sheet!=null)sheet.dismiss();importer.select(row.name);});
+                if(!row.data.optBoolean("direct_workspace")){
+                    options.add("Importer dans Fichiers…");
+                    handlers.add(()->{if(sheet!=null)sheet.dismiss();importer.select(row.name);});
+                }else{
+                    options.add("Afficher la destination");
+                    handlers.add(()->toast(row.data.optString("path")));
+                }
                 String sha=row.data.optString("sha256");
                 if(!sha.isEmpty()){
                     options.add("Copier l’empreinte SHA‑256");
