@@ -33,6 +33,29 @@ final class PrivateWebCapture {
             retained(web,info,result);
             return;
         }
+        // Re-read before either path, including software fallback on GPU-less devices.
+        AgentVision.observeWeb(app,web,new AgentVision.Observation(){
+            public void failed(String reason){result.unavailable(reason);}
+            public void ready(JSONObject current){
+                if(!owner.isActive()||!BrowserWebState.alive(web)||web.getParent()!=null
+                        ||web.isAttachedToWindow()||protectedWindow(web)||BrowserRecording.owns(web)
+                        ||!info.optString("context").equals(current.optString("context"))){
+                    result.unavailable("Onglet modifié avant la capture.");return;
+                }
+                if(info.has("css_height")&&!DesktopGeometry.sameViewport(
+                        info.optDouble("css_width"),info.optDouble("css_height"),
+                        current.optDouble("css_width"),current.optDouble("css_height"))){
+                    result.unavailable("Dimensions modifiées avant la capture. Actualise la page observée.");return;
+                }
+                try{
+                    java.util.Iterator<String> keys=current.keys();
+                    while(keys.hasNext()){String key=keys.next();info.put(key,current.get(key));}
+                }catch(Exception e){result.unavailable("Observation indisponible.");return;}
+                captureDetached(app,web,info,owner,result);
+            }
+        });
+    }
+    private static void captureDetached(Context app,WebView web,JSONObject info,AgentClient.ResultCallback owner,Result result){
         // An oversized PC tab can acquire a phone-sized visual viewport when
         // attached to a Presentation. Prefer drawing it where it already lives.
         if(web.getWidth()>app.getResources().getDisplayMetrics().widthPixels
