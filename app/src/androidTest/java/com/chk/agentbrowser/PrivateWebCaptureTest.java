@@ -45,8 +45,8 @@ public final class PrivateWebCaptureTest {
             assertTrue(bitmap.getWidth()<=720&&bitmap.getHeight()<=960);
             int red=bitmap.getPixel(bitmap.getWidth()/2,bitmap.getHeight()/4),blue=bitmap.getPixel(bitmap.getWidth()/2,bitmap.getHeight()*3/4);
             assertTrue("Top must contain actual red page pixels: "+red,Color.red(red)>200&&Color.blue(red)<60);
-            assertTrue("Bottom must contain actual blue page pixels: "+blue,Color.blue(blue)>200&&Color.red(blue)<60);bitmap.recycle();
-            ins.runOnMainSync(()->{assertNull(web.get().getParent());assertEquals(width,web.get().getWidth());assertEquals(height,web.get().getHeight());assertEquals(initial.get(),BrowserTabIds.id(web.get()));assertFalse(web.get().getSettings().getOffscreenPreRaster());});
+            assertTrue("Bottom must contain actual blue page pixels: "+blue+"; viewport="+observed.get().optString("css_width")+"x"+observed.get().optString("css_height")+"; source="+observed.get().optString("capture_limitation"),Color.blue(blue)>200&&Color.red(blue)<60);bitmap.recycle();
+            ins.runOnMainSync(()->{assertNull(web.get().getParent());assertEquals(width,web.get().getWidth());assertEquals(height,web.get().getHeight());assertEquals(initial.get(),BrowserTabIds.id(web.get()));assertEquals(1f,web.get().getScaleX(),0f);assertEquals(1f,web.get().getScaleY(),0f);assertFalse(web.get().getSettings().getOffscreenPreRaster());});
         }finally{ins.runOnMainSync(()->{BrowserWebState.close(web.get());web.get().destroy();});}
     }
 

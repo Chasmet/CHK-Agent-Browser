@@ -27,7 +27,8 @@ final class PrivateWebCapture {
         if(protectedWindow(web)){result.unavailable("Fenêtre protégée.");return;}
         if(BrowserRecording.owns(web)){BrowserRecording.capture(web,info,result);return;}
         if(AgentVision.visibleWindow(web)){result.unavailable("Onglet revenu au premier plan. Actualise l’observation.");return;}
-        if(web.getParent()!=null||web.isAttachedToWindow()||android.os.Build.VERSION.SDK_INT<26){
+        if(web.getParent()!=null||web.isAttachedToWindow()||android.os.Build.VERSION.SDK_INT<26
+                ||(long)web.getWidth()*web.getHeight()>36_000_000L){
             // A paused Activity can return at any time. Its tab must remain in place.
             retained(web,info,result);
             return;
@@ -87,6 +88,7 @@ final class PrivateWebCapture {
     private static final class Session {
         final Context app;final WebView web;final JSONObject info;final AgentClient.ResultCallback owner;final Result result;
         ViewGroup.LayoutParams layout;int visibility,left,top,right,bottom;boolean preraster;
+        int surfaceWidth,surfaceHeight;float oldScaleX,oldScaleY,oldPivotX,oldPivotY;
         ImageReader reader;VirtualDisplay display;Presentation presentation;FrameLayout holder;boolean ended,moved;
         Runnable timeout,monitor;String expected;Bitmap pending;int revisionRetries;
         Session(Context app,WebView web,JSONObject info,AgentClient.ResultCallback owner,Result result){this.app=app;this.web=web;this.info=info;this.owner=owner;this.result=result;}
@@ -104,30 +106,39 @@ final class PrivateWebCapture {
                 layout=web.getLayoutParams();visibility=web.getVisibility();
                 preraster=web.getSettings().getOffscreenPreRaster();
                 left=web.getLeft();top=web.getTop();right=web.getRight();bottom=web.getBottom();
-                // Only allocate compositor buffers at preview resolution, even for 4440 x 7130 desktop tabs.
-                reader=ImageReader.newInstance(outWidth,outHeight,PixelFormat.RGBA_8888,2);
+                // Give Chromium a screen-sized composition target. The output JPEG
+                // is still bounded to 720 x 960. Very large desktop tabs can otherwise
+                // raster only a small portion of the page on an undersized display.
+                float renderScale=Math.min(1f,Math.min(1080f/width,1920f/height));
+                surfaceWidth=Math.max(outWidth,Math.round(width*renderScale));
+                surfaceHeight=Math.max(outHeight,Math.round(height*renderScale));
+                info.put("capture_surface_width",surfaceWidth).put("capture_surface_height",surfaceHeight);
+                reader=ImageReader.newInstance(surfaceWidth,surfaceHeight,PixelFormat.RGBA_8888,2);
                 reader.setOnImageAvailableListener(r->{try(android.media.Image image=r.acquireLatestImage()){}catch(Exception ignored){}},WorkspaceCommands.UI);
                 DisplayManager manager=(DisplayManager)app.getSystemService(Context.DISPLAY_SERVICE);
-                display=manager.createVirtualDisplay("CHK private tab capture",outWidth,outHeight,app.getResources().getDisplayMetrics().densityDpi,reader.getSurface(),DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY|DisplayManager.VIRTUAL_DISPLAY_FLAG_PRESENTATION);
+                display=manager.createVirtualDisplay("CHK private tab capture",surfaceWidth,surfaceHeight,app.getResources().getDisplayMetrics().densityDpi,reader.getSurface(),DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY|DisplayManager.VIRTUAL_DISPLAY_FLAG_PRESENTATION);
                 if(display==null)throw new Exception("Affichage privé indisponible.");
                 presentation=new Presentation(app,display.getDisplay(),android.R.style.Theme_Material_Light_NoActionBar);
                 presentation.getWindow().addFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE|WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE|WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED);
                 presentation.getWindow().setFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN,WindowManager.LayoutParams.FLAG_FULLSCREEN);
-                FrameLayout surface=new FrameLayout(presentation.getContext());
-                // Scale a private parent, never the WebView itself. Keep Chromium's exact layout
-                // and cancel any display-only scale inherited from CHK's desktop mode.
+                // Only a detached tab can enter this private window. Apply the
+                // transform directly to the renderer so its visible rectangle is
+                // computed in that window. Never transform or move a live tab.
                 holder=new FrameLayout(presentation.getContext());
-                holder.setPivotX(0);holder.setPivotY(0);
-                holder.setScaleX(outWidth/(width*web.getScaleX()));
-                holder.setScaleY(outHeight/(height*web.getScaleY()));
-                surface.addView(holder,new FrameLayout.LayoutParams(width,height,Gravity.TOP|Gravity.LEFT));
+                holder.setClipChildren(false);
+                holder.setClipToPadding(false);
                 if(web.getParent()!=null||web.isAttachedToWindow())throw new Exception("Onglet repris par le navigateur.");
+                oldScaleX=web.getScaleX();oldScaleY=web.getScaleY();
+                oldPivotX=web.getPivotX();oldPivotY=web.getPivotY();
                 moved=true;
                 web.setVisibility(View.VISIBLE);
-                if(!preraster&&(long)width*height<=4_500_000L)web.getSettings().setOffscreenPreRaster(true);
+                if(!preraster)web.getSettings().setOffscreenPreRaster(true);
+                web.setPivotX(0);web.setPivotY(0);
+                web.setScaleX(surfaceWidth/(float)width);
+                web.setScaleY(surfaceHeight/(float)height);
                 holder.addView(web,new FrameLayout.LayoutParams(width,height,Gravity.TOP|Gravity.LEFT));
-                presentation.setContentView(surface);presentation.show();
-                presentation.getWindow().setLayout(outWidth,outHeight);web.onResume();web.invalidate();
+                presentation.setContentView(holder);presentation.show();
+                presentation.getWindow().setLayout(surfaceWidth,surfaceHeight);web.onResume();web.invalidate();
                 timeout=()->fallback("Rendu privé sans pixels confirmés après 6 secondes.");WorkspaceCommands.UI.postDelayed(timeout,6000L);
                 monitor=new Runnable(){public void run(){if(ended)return;if(!valid()){fail("Capture interrompue : onglet repris, fermé ou autorisation révoquée.");return;}WorkspaceCommands.UI.postDelayed(this,100L);}};
                 WorkspaceCommands.UI.postDelayed(monitor,100L);
@@ -146,7 +157,7 @@ final class PrivateWebCapture {
             if(!valid()){fail("Capture annulée.");return;}
             try{
                 Bitmap bitmap=preview(info);pending=bitmap;
-                Rect bounds=new Rect(0,0,bitmap.getWidth(),bitmap.getHeight());
+                Rect bounds=new Rect(0,0,surfaceWidth,surfaceHeight);
                 PixelCopy.request(presentation.getWindow(),bounds,bitmap,status->{
                     pending=null;
                     if(ended){bitmap.recycle();return;}
@@ -197,11 +208,14 @@ final class PrivateWebCapture {
             if(timeout!=null)WorkspaceCommands.UI.removeCallbacks(timeout);if(monitor!=null)WorkspaceCommands.UI.removeCallbacks(monitor);
             // Do not recycle a bitmap still owned by an in-flight PixelCopy or steal a resumed tab.
             try{
+                if(moved&&BrowserWebState.alive(web)&&web.getSettings().getOffscreenPreRaster()!=preraster)
+                    web.getSettings().setOffscreenPreRaster(preraster);
                 if(moved&&(web.getParent()==holder||web.getParent()==null)){
                     if(web.getParent()==holder)holder.removeView(web);
                     if(BrowserWebState.alive(web)){
-                        if(web.getSettings().getOffscreenPreRaster()!=preraster)web.getSettings().setOffscreenPreRaster(preraster);
                         web.setVisibility(visibility);
+                        web.setPivotX(oldPivotX);web.setPivotY(oldPivotY);
+                        web.setScaleX(oldScaleX);web.setScaleY(oldScaleY);
                         if(layout!=null)web.setLayoutParams(layout);
                         if(web.getLeft()!=left||web.getTop()!=top||web.getRight()!=right||web.getBottom()!=bottom)
                             web.layout(left,top,right,bottom);
