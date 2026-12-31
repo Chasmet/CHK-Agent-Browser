@@ -3,94 +3,168 @@ package com.chk.agentbrowser;
 import android.app.Presentation;
 import android.content.Context;
 import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.PixelFormat;
+import android.graphics.Rect;
 import android.hardware.display.DisplayManager;
 import android.hardware.display.VirtualDisplay;
 import android.media.ImageReader;
-import android.graphics.PixelFormat;
+import android.view.Gravity;
+import android.view.PixelCopy;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
-import android.view.PixelCopy;
 import android.webkit.WebView;
 import android.widget.FrameLayout;
 import org.json.JSONObject;
 
-/** Renders the existing CHK tab on its own PRIVATE display, never mirrors the phone. */
+/** Captures a CHK tab only. Never detach a tab from a retained or visible browser window. */
 final class PrivateWebCapture {
     interface Result {void ready(Bitmap image);void unavailable(String reason);}
     static void capture(Context app,WebView web,JSONObject info,AgentClient.ResultCallback owner,Result result){
-        if(android.os.Build.VERSION.SDK_INT<26){result.unavailable("Rendu privé PixelCopy disponible à partir d’Android 8.");return;}
+        if(!BrowserWebState.alive(web)||!owner.isActive()){result.unavailable("Onglet fermé ou capture annulée.");return;}
+        if(protectedWindow(web)){result.unavailable("Fenêtre protégée.");return;}
         if(BrowserRecording.owns(web)){BrowserRecording.capture(web,info,result);return;}
+        if(AgentVision.visibleWindow(web)){result.unavailable("Onglet revenu au premier plan. Actualise l’observation.");return;}
+        if(web.getParent()!=null||web.isAttachedToWindow()||android.os.Build.VERSION.SDK_INT<26){
+            // A paused Activity can return at any time. Its tab must remain in place.
+            retained(web,info,result);
+            return;
+        }
         new Session(app,web,info,owner,result).start();
     }
+
+    static boolean protectedWindow(WebView web){
+        ViewGroup.LayoutParams params=web.getRootView().getLayoutParams();
+        if(params instanceof WindowManager.LayoutParams
+                &&(((WindowManager.LayoutParams)params).flags&WindowManager.LayoutParams.FLAG_SECURE)!=0)return true;
+        try{return (NativeKeyboard.window().getAttributes().flags&WindowManager.LayoutParams.FLAG_SECURE)!=0;}
+        catch(SecurityException blocked){return true;}
+        catch(Exception ignored){return false;} // A detached background tab has no Activity window.
+    }
+
+    private static Bitmap preview(JSONObject info)throws Exception{
+        int width=info.getInt("image_width"),height=info.getInt("image_height");
+        if(width<1||height<1||width>720||height>960)throw new Exception("Taille d’aperçu incorrecte.");
+        return Bitmap.createBitmap(width,height,Bitmap.Config.ARGB_8888);
+    }
+
+    /** Software snapshots can omit GPU-only layers. They are never labelled as verified pixels. */
+    static void retained(WebView web,JSONObject info,Result result){
+        Bitmap bitmap=null;
+        try{
+            if(!BrowserWebState.alive(web)||!AgentVision.context(web).equals(info.getString("context"))
+                    ||web.getWidth()<1||web.getHeight()<1)throw new Exception("Onglet modifié pendant la capture.");
+            if(protectedWindow(web))throw new SecurityException("Fenêtre protégée.");
+            bitmap=preview(info);
+            Canvas canvas=new Canvas(bitmap);
+            canvas.drawColor(Color.WHITE);
+            canvas.scale(bitmap.getWidth()/(float)web.getWidth(),bitmap.getHeight()/(float)web.getHeight());
+            canvas.translate(-web.getScrollX(),-web.getScrollY());
+            web.draw(canvas);
+            if(!hasDetail(bitmap))throw new Exception("Aperçu uniforme. Contrôles DOM disponibles.");
+            info.put("capture_limitation","Aperçu logiciel de l’onglet. Les surfaces vidéo ou GPU peuvent manquer.");
+        }catch(Exception|OutOfMemoryError error){
+            if(bitmap!=null)bitmap.recycle();
+            result.unavailable(error.getMessage()==null?"Aperçu logiciel indisponible.":error.getMessage());
+            return;
+        }
+        result.ready(bitmap);
+    }
+
+    private static boolean hasDetail(Bitmap bitmap){
+        int[] row=new int[bitmap.getWidth()];
+        int first=bitmap.getPixel(0,0);
+        for(int y=0;y<bitmap.getHeight();y++){
+            bitmap.getPixels(row,0,row.length,0,y,row.length,1);
+            for(int color:row)if(color!=first)return true;
+        }
+        return false;
+    }
+
     @android.annotation.TargetApi(26)
     private static final class Session {
         final Context app;final WebView web;final JSONObject info;final AgentClient.ResultCallback owner;final Result result;
-        ViewGroup parent;ViewGroup.LayoutParams layout;int index,visibility;int left,top,right,bottom;boolean preraster;
+        ViewGroup.LayoutParams layout;int visibility,left,top,right,bottom;boolean preraster;
         ImageReader reader;VirtualDisplay display;Presentation presentation;FrameLayout holder;boolean ended,moved;
         Runnable timeout,monitor;String expected;Bitmap pending;int revisionRetries;
         Session(Context app,WebView web,JSONObject info,AgentClient.ResultCallback owner,Result result){this.app=app;this.web=web;this.info=info;this.owner=owner;this.result=result;}
         void start(){
             try{
-                if(!owner.isActive())throw new Exception("Capture annulée.");
-                if(!BrowserWebState.alive(web))throw new Exception("Onglet fermé.");
-                if(AgentVision.visibleWindow(web))throw new Exception("L'onglet est revenu au premier plan : refaire l'observation.");
-                try{if((NativeKeyboard.window().getAttributes().flags&WindowManager.LayoutParams.FLAG_SECURE)!=0)throw new SecurityException("Fenêtre protégée.");}catch(SecurityException e){throw e;}catch(Exception ignored){}
+                expected=info.getString("context");
+                if(!expected.equals(AgentVision.context(web)))throw new Exception("Onglet redimensionné avant la capture.");
                 int width=web.getWidth(),height=web.getHeight();
-                if(width<=0||height<=0||(long)width*height>4_500_000L)throw new Exception("Dimensions de capture privée hors limite.");
+                int outWidth=info.getInt("image_width"),outHeight=info.getInt("image_height");
+                if(width<=0||height<=0||outWidth<1||outHeight<1||outWidth>720||outHeight>960)
+                    throw new Exception("Dimensions de capture privée invalides.");
+                if(web.getScaleX()<=0||web.getScaleY()<=0)throw new Exception("Échelle de l’onglet indisponible.");
                 // Android may globally stop hardware drawing when all Activities pause.
-                // Explicit offscreen CHK rendering needs the renderer active, as do Studio exports.
                 if(android.os.Build.VERSION.SDK_INT>=33)android.graphics.HardwareRenderer.setDrawingEnabled(true);
-                expected=AgentVision.context(web);parent=web.getParent() instanceof ViewGroup?(ViewGroup)web.getParent():null;
-                layout=web.getLayoutParams();index=parent==null?-1:parent.indexOfChild(web);visibility=web.getVisibility();preraster=web.getSettings().getOffscreenPreRaster();
+                layout=web.getLayoutParams();visibility=web.getVisibility();
+                preraster=web.getSettings().getOffscreenPreRaster();
                 left=web.getLeft();top=web.getTop();right=web.getRight();bottom=web.getBottom();
-                reader=ImageReader.newInstance(width,height,PixelFormat.RGBA_8888,2);
-                // Drain compositor buffers; PixelCopy reads the Presentation window directly.
+                // Only allocate compositor buffers at preview resolution, even for 4440 x 7130 desktop tabs.
+                reader=ImageReader.newInstance(outWidth,outHeight,PixelFormat.RGBA_8888,2);
                 reader.setOnImageAvailableListener(r->{try(android.media.Image image=r.acquireLatestImage()){}catch(Exception ignored){}},WorkspaceCommands.UI);
                 DisplayManager manager=(DisplayManager)app.getSystemService(Context.DISPLAY_SERVICE);
-                display=manager.createVirtualDisplay("CHK private tab capture",width,height,app.getResources().getDisplayMetrics().densityDpi,reader.getSurface(),DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY|DisplayManager.VIRTUAL_DISPLAY_FLAG_PRESENTATION);
+                display=manager.createVirtualDisplay("CHK private tab capture",outWidth,outHeight,app.getResources().getDisplayMetrics().densityDpi,reader.getSurface(),DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY|DisplayManager.VIRTUAL_DISPLAY_FLAG_PRESENTATION);
                 if(display==null)throw new Exception("Affichage privé indisponible.");
                 presentation=new Presentation(app,display.getDisplay(),android.R.style.Theme_Material_Light_NoActionBar);
                 presentation.getWindow().addFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE|WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE|WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED);
                 presentation.getWindow().setFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN,WindowManager.LayoutParams.FLAG_FULLSCREEN);
+                FrameLayout surface=new FrameLayout(presentation.getContext());
+                // Scale a private parent, never the WebView itself. Keep Chromium's exact layout
+                // and cancel any display-only scale inherited from CHK's desktop mode.
                 holder=new FrameLayout(presentation.getContext());
-                if(parent!=null)parent.removeView(web);moved=true;
-                web.setVisibility(View.VISIBLE);web.getSettings().setOffscreenPreRaster(true);
-                holder.addView(web,new FrameLayout.LayoutParams(width,height));presentation.setContentView(holder);presentation.show();
-                presentation.getWindow().setLayout(width,height);web.onResume();web.invalidate();
-                timeout=()->fail("Rendu privé sans pixels confirmés après 6 secondes.");WorkspaceCommands.UI.postDelayed(timeout,6000L);
-                monitor=new Runnable(){public void run(){if(ended)return;if(!owner.isActive()||!BrowserWebState.alive(web)||web.getParent()!=holder||parent!=null&&AgentVision.visibleWindow(parent)){fail("Capture interrompue : onglet repris, fermé ou autorisation révoquée.");return;}WorkspaceCommands.UI.postDelayed(this,100L);}};
+                holder.setPivotX(0);holder.setPivotY(0);
+                holder.setScaleX(outWidth/(width*web.getScaleX()));
+                holder.setScaleY(outHeight/(height*web.getScaleY()));
+                surface.addView(holder,new FrameLayout.LayoutParams(width,height,Gravity.TOP|Gravity.LEFT));
+                if(web.getParent()!=null||web.isAttachedToWindow())throw new Exception("Onglet repris par le navigateur.");
+                moved=true;
+                web.setVisibility(View.VISIBLE);
+                if(!preraster&&(long)width*height<=4_500_000L)web.getSettings().setOffscreenPreRaster(true);
+                holder.addView(web,new FrameLayout.LayoutParams(width,height,Gravity.TOP|Gravity.LEFT));
+                presentation.setContentView(surface);presentation.show();
+                presentation.getWindow().setLayout(outWidth,outHeight);web.onResume();web.invalidate();
+                timeout=()->fallback("Rendu privé sans pixels confirmés après 6 secondes.");WorkspaceCommands.UI.postDelayed(timeout,6000L);
+                monitor=new Runnable(){public void run(){if(ended)return;if(!valid()){fail("Capture interrompue : onglet repris, fermé ou autorisation révoquée.");return;}WorkspaceCommands.UI.postDelayed(this,100L);}};
                 WorkspaceCommands.UI.postDelayed(monitor,100L);
                 web.postVisualStateCallback(1,new WebView.VisualStateCallback(){public void onComplete(long id){
-                    // VisualState means ready to draw; allow the private surface to compose
-                    // the WebView's layers before reading the actual pixels.
                     if(!ended){web.invalidate();web.postOnAnimation(()->web.postOnAnimation(()->WorkspaceCommands.UI.postDelayed(()->copy(0),180L)));}
                 }});
-            }catch(Exception e){fail(e.getMessage()==null?"Capture privée indisponible.":e.getMessage());}
+            }catch(SecurityException blocked){fail("Affichage privé protégé.");}
+            catch(Exception|OutOfMemoryError e){fallback(e.getMessage()==null?"Capture privée indisponible.":e.getMessage());}
+        }
+        boolean valid(){
+            return owner.isActive()&&BrowserWebState.alive(web)&&web.getParent()==holder
+                &&expected.equals(AgentVision.context(web))&&!protectedWindow(web);
         }
         void copy(int attempt){
             if(ended)return;
-            if(!owner.isActive()){fail("Capture annulée.");return;}
+            if(!valid()){fail("Capture annulée.");return;}
             try{
-                if(!expected.equals(AgentVision.context(web)))throw new Exception("Page ou dimensions remplacées pendant la capture.");
-                Bitmap bitmap=Bitmap.createBitmap(info.getInt("image_width"),info.getInt("image_height"),Bitmap.Config.ARGB_8888);pending=bitmap;
-                int[] location=new int[2];web.getLocationInWindow(location);
-                android.graphics.Rect bounds=new android.graphics.Rect(location[0],location[1],location[0]+web.getWidth(),location[1]+web.getHeight());
+                Bitmap bitmap=preview(info);pending=bitmap;
+                Rect bounds=new Rect(0,0,bitmap.getWidth(),bitmap.getHeight());
                 PixelCopy.request(presentation.getWindow(),bounds,bitmap,status->{
                     pending=null;
                     if(ended){bitmap.recycle();return;}
-                    if(status!=PixelCopy.SUCCESS){bitmap.recycle();if(attempt<4)WorkspaceCommands.UI.postDelayed(()->copy(attempt+1),120L);else fail("PixelCopy privé indisponible ("+status+").");return;}
-                    // Ensure pixels and the initial DOM observation still describe the same state.
+                    if(status!=PixelCopy.SUCCESS||!hasDetail(bitmap)){
+                        bitmap.recycle();
+                        if(attempt<4)WorkspaceCommands.UI.postDelayed(()->copy(attempt+1),120L);
+                        else fallback(status==PixelCopy.SUCCESS?"Rendu privé uniforme.":"PixelCopy privé indisponible ("+status+").");
+                        return;
+                    }
+                    if(!valid()){bitmap.recycle();fail("Capture interrompue.");return;}
+                    // Never associate pixels with a different DOM revision.
                     AgentVision.observeWeb(app,web,new AgentVision.Observation(){
                         public void ready(JSONObject current){
                             if(ended){bitmap.recycle();return;}
-                            if(!owner.isActive()||!expected.equals(AgentVision.context(web))){bitmap.recycle();fail("Onglet ou dimensions remplacés pendant la capture privée.");return;}
+                            if(!valid()){bitmap.recycle();fail("Onglet ou dimensions remplacés pendant la capture privée.");return;}
                             if(!info.optString("revision").equals(current.optString("revision"))){
                                 bitmap.recycle();
-                                // The move to the private display or a live page can change
-                                // the DOM. Capture again against a fresh observation, never
-                                // label the discarded pixels as matching the new revision.
-                                if(revisionRetries++>=2){fail("La page change encore pendant la capture privée ; réessayer lorsque son contenu est stable.");return;}
+                                if(revisionRetries++>=2){fail("La page change encore pendant la capture privée. Réessayer lorsque son contenu est stable.");return;}
                                 try{
                                     java.util.Iterator<String> keys=current.keys();
                                     while(keys.hasNext()){String key=keys.next();info.put(key,current.get(key));}
@@ -103,17 +177,37 @@ final class PrivateWebCapture {
                         public void failed(String error){bitmap.recycle();fail(error);}
                     });
                 },WorkspaceCommands.UI);
-            }catch(Exception e){if(pending!=null){pending.recycle();pending=null;}fail(e.getMessage());}
+            }catch(Exception|OutOfMemoryError e){if(pending!=null){pending.recycle();pending=null;}fail(e.getMessage());}
+        }
+        void fallback(String reason){
+            if(ended)return;
+            if(!owner.isActive()||!BrowserWebState.alive(web)||protectedWindow(web)
+                    ||(web.getParent()!=null&&web.getParent()!=holder)
+                    ||!AgentVision.context(web).equals(expected)){
+                fail("Capture interrompue. Actualise l’observation.");
+                return;
+            }
+            ended=true;cleanup();
+            try{info.put("private_capture_error",reason);}
+            catch(Exception ignored){}
+            retained(web,info,result);
         }
         void fail(String reason){if(ended)return;ended=true;cleanup();result.unavailable(reason);}
         void cleanup(){
             if(timeout!=null)WorkspaceCommands.UI.removeCallbacks(timeout);if(monitor!=null)WorkspaceCommands.UI.removeCallbacks(monitor);
-            // Do not recycle a bitmap still owned by an in-flight PixelCopy.
-            try{if(moved&&(web.getParent()==holder||web.getParent()==null)){if(web.getParent()==holder)holder.removeView(web);web.getSettings().setOffscreenPreRaster(preraster);web.setVisibility(visibility);
-                if(parent!=null&&BrowserWebState.alive(web))parent.addView(web,Math.min(index,parent.getChildCount()),layout);
-                else if(layout!=null)web.setLayoutParams(layout);
-                web.measure(View.MeasureSpec.makeMeasureSpec(right-left,View.MeasureSpec.EXACTLY),View.MeasureSpec.makeMeasureSpec(bottom-top,View.MeasureSpec.EXACTLY));web.layout(left,top,right,bottom);
-            }}catch(Exception ignored){}
+            // Do not recycle a bitmap still owned by an in-flight PixelCopy or steal a resumed tab.
+            try{
+                if(moved&&(web.getParent()==holder||web.getParent()==null)){
+                    if(web.getParent()==holder)holder.removeView(web);
+                    if(BrowserWebState.alive(web)){
+                        if(web.getSettings().getOffscreenPreRaster()!=preraster)web.getSettings().setOffscreenPreRaster(preraster);
+                        web.setVisibility(visibility);
+                        if(layout!=null)web.setLayoutParams(layout);
+                        if(web.getLeft()!=left||web.getTop()!=top||web.getRight()!=right||web.getBottom()!=bottom)
+                            web.layout(left,top,right,bottom);
+                    }
+                }
+            }catch(Exception ignored){}
             try{if(presentation!=null)presentation.dismiss();}catch(Exception ignored){}
             try{if(display!=null)display.release();}catch(Exception ignored){}
             try{if(reader!=null)reader.close();}catch(Exception ignored){}

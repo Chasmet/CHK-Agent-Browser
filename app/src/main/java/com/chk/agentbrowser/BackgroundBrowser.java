@@ -504,14 +504,6 @@ public final class BackgroundBrowser implements AgentClient.CommandHandler {
     }
 
     private void preview(AgentClient.ResultCallback cb){
-        if(!AgentClient.get(app).isPreviewAllowed()){cb.finish(false,"Autorise l'aperçu visuel dans les réglages Android.");return;}
-        try{
-            WebView web=current;int width=web.getWidth(),height=web.getHeight();if(width<=0||height<=0){cb.finish(false,"WebView non dessiné.");return;}
-            Bitmap bitmap=Bitmap.createBitmap(width,height,Bitmap.Config.RGB_565);Canvas canvas=new Canvas(bitmap);canvas.drawColor(android.graphics.Color.WHITE);web.draw(canvas);
-            byte[] bytes=null;int quality=55;
-            for(int attempt=0;attempt<4;attempt++){ByteArrayOutputStream output=new ByteArrayOutputStream();bitmap.compress(Bitmap.CompressFormat.JPEG,quality,output);bytes=output.toByteArray();if(bytes.length<=150000)break;quality-=12;}
-            bitmap.recycle();if(bytes==null||bytes.length>150000){cb.finish(false,"Capture trop volumineuse.");return;}
-            JSONObject out=new JSONObject();out.put("url",pageUrl());out.put("jpeg_base64",Base64.encodeToString(bytes,Base64.NO_WRAP));cb.finish(true,out.toString());
-        }catch(Exception e){cb.finish(false,"Capture non disponible : "+e.getClass().getSimpleName());}
+        WebPreview.capture(app,current,cb);
     }
 }

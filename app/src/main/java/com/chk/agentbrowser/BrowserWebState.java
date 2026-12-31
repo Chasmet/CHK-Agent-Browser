@@ -10,6 +10,9 @@ import java.util.WeakHashMap;
 final class BrowserWebState {
     private static final Map<WebView,String> URLS=new WeakHashMap<>();
     private static final Map<WebView,Long> DOCUMENTS=new WeakHashMap<>();
+    private static final Map<WebView,Long> TOUCHES=new WeakHashMap<>();
+    static void userTouch(WebView web){if(alive(web))TOUCHES.put(web,touchVersion(web)+1);}
+    static long touchVersion(WebView web){Long epoch=TOUCHES.get(web);return epoch==null?0:epoch;}
     private static final Map<WebView,Long> COMMITTED=new WeakHashMap<>();
     private static final Map<WebView,Long> FINISHED=new WeakHashMap<>();
     private static final Map<WebView,Long> FINISHED_AT=new WeakHashMap<>();
@@ -43,5 +46,5 @@ final class BrowserWebState {
     static long loadedAt(WebView web){Long at=FINISHED_AT.get(web);return at==null?0:at;}
     static String url(WebView web){if(pendingPopup(web))return "";String url=URLS.get(web);return url==null?"https://www.google.com":url;}
     static boolean alive(WebView web){return web!=null&&!CLOSED.contains(web);}
-    static void close(WebView web){BrowserStreamUploader.revoke(web);POPUPS.remove(web);CLOSED.add(web);URLS.remove(web);DOCUMENTS.remove(web);COMMITTED.remove(web);FINISHED.remove(web);FINISHED_AT.remove(web);}
+    static void close(WebView web){BrowserStreamUploader.revoke(web);POPUPS.remove(web);CLOSED.add(web);TOUCHES.remove(web);URLS.remove(web);DOCUMENTS.remove(web);COMMITTED.remove(web);FINISHED.remove(web);FINISHED_AT.remove(web);}
 }

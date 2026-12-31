@@ -26,6 +26,11 @@ final class SessionPowerPolicy {
         }
     }
 
+    /** Retry transient connection failures promptly, with a ceiling for extended outages. */
+    static long local3Backoff(int failures,String error){
+        if(error!=null&&error.startsWith("HTTP 4"))return 45000L;
+        return Math.min(45000L,750L << Math.min(6,Math.max(0,failures-1)));
+    }
     static boolean recent(long last, long now) {
         return last >= 0 && last <= now && now - last < 120_000L;
     }

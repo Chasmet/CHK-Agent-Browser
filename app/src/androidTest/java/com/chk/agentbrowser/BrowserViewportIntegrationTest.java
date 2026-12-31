@@ -55,6 +55,39 @@ public final class BrowserViewportIntegrationTest {
         }
     }
 
+    @Test public void desktopKeepsDimensionsWhenDetachedAndRejectsPreTouchContext(){
+        Instrumentation ins=InstrumentationRegistry.getInstrumentation();
+        Context app=ins.getTargetContext();
+        String url="https://chk-layout.test/",host="chk-layout.test";
+        SharedPreferences prefs=app.getSharedPreferences("browser_site_settings",0);
+        ins.runOnMainSync(()->{
+            WebView web=new WebView(app);
+            android.widget.FrameLayout parent=new android.widget.FrameLayout(app);
+            parent.setId(R.id.web_container);
+            try{
+                parent.layout(0,0,1080,1734);
+                BrowserViewport.change(app,url,"desktop",1366);
+                parent.addView(web,BrowserViewport.initialLayout(app,web,parent,url));
+                BrowserViewport.apply(app,web,url);
+                int width=web.getWidth(),height=web.getHeight();
+                assertEquals(1734,Math.round(height*web.getScaleY()));
+                String before=AgentVision.context(web);
+                BrowserWebState.userTouch(web);
+                assertNotEquals(before,AgentVision.context(web));
+                parent.removeView(web);
+                BrowserViewport.apply(app,web,url);
+                assertEquals(width,web.getWidth());assertEquals(height,web.getHeight());
+                parent.addView(web,BrowserViewport.initialLayout(app,web,parent,url));
+                BrowserViewport.apply(app,web,url);
+                assertEquals(width,web.getWidth());assertEquals(height,web.getHeight());
+                assertEquals(1080,Math.round(width*web.getScaleX()));
+            }finally{
+                parent.removeView(web);BrowserWebState.close(web);web.destroy();
+                prefs.edit().remove(host+":desktop").remove(host+":desktop_width").apply();
+            }
+        });
+    }
+
     private static final String FIXTURE="<!doctype html><meta name='viewport' content='width=device-width, initial-scale=1'>"
         +"<form><input id='draft'></form>";
     private static final class Reply {

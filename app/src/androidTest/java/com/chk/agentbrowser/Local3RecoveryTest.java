@@ -26,9 +26,46 @@ public final class Local3RecoveryTest {
             AtomicBoolean released=new AtomicBoolean();ins.runOnMainSync(()->{try{AgentClient.ResultCallback lease=AgentControl.lease(web.get(),false,(ok,text)->released.set(true));lease.finish(true,"next");}catch(Exception e){throw new RuntimeException(e);}});assertTrue(released.get());
         }finally{ins.runOnMainSync(()->web.get().destroy());}
     }
+    @Test public void manualTouchCancelsOnlyBeforeDispatch()throws Exception{
+        for(boolean before:new boolean[]{true,false}){
+            AtomicReference<WebView> web=new AtomicReference<>();
+            AtomicInteger clicks=new AtomicInteger(),reads=new AtomicInteger();
+            AtomicReference<String> result=new AtomicReference<>();
+            CountDownLatch done=new CountDownLatch(1);
+            ins.runOnMainSync(()->{
+                WebView renderer=new WebView(ins.getTargetContext()){
+                    @Override public void evaluateJavascript(String script,ValueCallback<String> reply){
+                        if(script.contains("el.click();return")){
+                            clicks.incrementAndGet();
+                            if(!before)BrowserWebState.userTouch(this);
+                            reply.onReceiveValue("\"Clic effectué\"");
+                        }else{
+                            int read=reads.incrementAndGet();
+                            if(before&&read==2)BrowserWebState.userTouch(this);
+                            reply.onReceiveValue(read==1?"\"MOVING\"":read==2?"\"READY\"":"\"DONE\"");
+                        }
+                    }
+                };
+                web.set(renderer);
+                try{
+                    JSONObject args=new JSONObject().put("selector","#go").put("expected_text","Saved");
+                    VerifiedClick.run(renderer,args,WorkspaceCommands.UI,(ok,text)->{result.set(text);done.countDown();});
+                }catch(Exception e){throw new RuntimeException(e);}
+            });
+            try{
+                assertTrue(done.await(3,TimeUnit.SECONDS));
+                JSONObject value=new JSONObject(result.get());
+                assertEquals(before?"stale_target":"completed",value.getString("state"));
+                assertEquals(!before,value.getBoolean("action_sent"));
+                assertEquals(!before,value.getBoolean("outcome_confirmed"));
+                assertFalse(value.getBoolean("retry_command"));
+                assertEquals(before?0:1,clicks.get());
+            }finally{ins.runOnMainSync(()->web.get().destroy());}
+        }
+    }
     @Test public void missingClickAcknowledgementReportsUnknownAndNeverRetries()throws Exception{
         CountDownLatch done=new CountDownLatch(1);AtomicReference<String> result=new AtomicReference<>();AtomicInteger calls=new AtomicInteger(),clickScripts=new AtomicInteger();AtomicReference<WebView> web=new AtomicReference<>();
-        ins.runOnMainSync(()->{WebView w=new WebView(ins.getTargetContext()){@Override public void evaluateJavascript(String script,ValueCallback<String> cb){if(script.contains("el.click();return"))clickScripts.incrementAndGet();if(calls.incrementAndGet()==1)cb.onReceiveValue("\"WAIT\"");}};web.set(w);
+        ins.runOnMainSync(()->{WebView w=new WebView(ins.getTargetContext()){@Override public void evaluateJavascript(String script,ValueCallback<String> cb){if(script.contains("el.click();return"))clickScripts.incrementAndGet();int read=calls.incrementAndGet();if(read==1)cb.onReceiveValue("\"MOVING\"");if(read==2)cb.onReceiveValue("\"READY\"");}};web.set(w);
             try{VerifiedClick.run(w,new JSONObject().put("selector","#go").put("expected_text","done").put("timeout_ms",800),WorkspaceCommands.UI,(ok,text)->{result.set(text);done.countDown();});}catch(Exception e){throw new RuntimeException(e);}});
         try{assertTrue(done.await(3,TimeUnit.SECONDS));JSONObject value=new JSONObject(result.get());assertTrue(value.isNull("action_sent"));assertFalse(value.getBoolean("outcome_confirmed"));assertFalse(value.getBoolean("retry_command"));assertTrue("Independent proof reads are allowed",calls.get()>=2);assertEquals("A lost acknowledgement must never dispatch a second click",1,clickScripts.get());}
         finally{ins.runOnMainSync(()->web.get().destroy());}
@@ -56,9 +93,10 @@ public final class Local3RecoveryTest {
                         if(returnsNull)callback.onReceiveValue("null");
                     }else{
                         int read=reads.incrementAndGet();
-                        // First read is the precondition, second callback is lost in navigation.
-                        if(read==1)callback.onReceiveValue("\"WAIT\"");
-                        else if(read>=3)callback.onReceiveValue("\"DONE\"");
+                        // Two preflight reads, then the first observation is lost during navigation.
+                        if(read==1)callback.onReceiveValue("\"MOVING\"");
+                        else if(read==2)callback.onReceiveValue("\"READY\"");
+                        else if(read>=4)callback.onReceiveValue("\"DONE\"");
                     }
                 }
             };

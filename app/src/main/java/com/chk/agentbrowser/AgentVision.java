@@ -43,7 +43,7 @@ final class AgentVision {
     }
     static String context(View root){
         return (root instanceof WebView?"webview:":"screen:")+NativeKeyboard.identity(root)+":"+root.getWidth()+"x"+root.getHeight()+
-            (root instanceof WebView?":"+BrowserWebState.documentVersion((WebView)root):"");
+            (root instanceof WebView?":"+BrowserWebState.documentVersion((WebView)root)+":"+BrowserWebState.touchVersion((WebView)root):"");
     }
     private static String clip(String s,int n){return s.length()>n?s.substring(0,n):s;}
     private static void collect(View v,View root,JSONArray out,StringBuilder revision,int[] visits)throws Exception{
@@ -84,6 +84,8 @@ final class AgentVision {
         android.util.DisplayMetrics metrics=web.getResources().getDisplayMetrics();
         int width=Math.max(320,metrics.widthPixels),height=Math.max(480,metrics.heightPixels);
         if(web.getParent() instanceof View){View parent=(View)web.getParent();if(parent.getWidth()>0)width=parent.getWidth();if(parent.getHeight()>0)height=parent.getHeight();}
+        ViewGroup.LayoutParams lp=web.getLayoutParams();
+        if(lp!=null&&lp.width>0&&lp.height>0){width=lp.width;height=lp.height;}
         web.measure(View.MeasureSpec.makeMeasureSpec(width,View.MeasureSpec.EXACTLY),View.MeasureSpec.makeMeasureSpec(height,View.MeasureSpec.EXACTLY));
         web.layout(0,0,width,height);
     }
@@ -122,12 +124,14 @@ final class AgentVision {
                 JSONObject dom=new JSONObject(new JSONArray("["+raw+"]").getString(0));JSONObject info=inspect(web);
                 double cssWidth=dom.getDouble("css_width"),cssHeight=dom.getDouble("css_height");
                 if(!(cssWidth>0&&cssHeight>0))throw new Exception("Zone web non visible. Réessayer après affichage de l’onglet.");
-                float sx=web.getWidth()/(float)cssWidth,sy=web.getHeight()/(float)cssHeight;
+                float scale=DesktopGeometry.pixelsPerCss(web.getWidth(),web.getHeight(),cssWidth,cssHeight);
+                info.put("css_to_view_scale",scale).put("viewport_width_pixels",Math.round(cssWidth*scale))
+                    .put("viewport_height_pixels",Math.round(cssHeight*scale));
                 info.put("css_width",cssWidth).put("css_height",cssHeight)
                     .put("viewport_x",dom.optDouble("viewport_x",0)).put("viewport_y",dom.optDouble("viewport_y",0))
                     .put("observation_scope",dom.optString("observation_scope","document"));
                 JSONArray controls=dom.getJSONArray("controls"),cards=dom.optJSONArray("cards"),scrollables=dom.optJSONArray("scrollables");
-                scaleBounds(controls,sx,sy);scaleBounds(cards,sx,sy);scaleBounds(scrollables,sx,sy);
+                scaleBounds(controls,scale);scaleBounds(cards,scale);scaleBounds(scrollables,scale);
                 // Execution timing is telemetry, NOT page state: excluding it prevents false stale revisions.
                 JSONObject stableDom=new JSONObject(dom.toString());stableDom.remove("observed_duration_ms");
                 Object progressText=stableDom.remove("progress_text");
@@ -148,15 +152,15 @@ final class AgentVision {
         }catch(Exception e){cb.failed(e.getMessage());}
     }
     /** Maps CSS viewport coordinates to the Android WebView coordinates used by the pointer. */
-    private static void scaleBounds(JSONArray items,float sx,float sy)throws Exception{
+    private static void scaleBounds(JSONArray items,float scale)throws Exception{
         if(items==null)return;
         for(int i=0;i<items.length();i++){
             JSONObject row=items.optJSONObject(i);
             if(row==null)continue;
             JSONObject rect=row.optJSONObject("bounds");
             if(rect==null)continue;
-            rect.put("x",rect.optDouble("x")*sx).put("y",rect.optDouble("y")*sy)
-                .put("width",rect.optDouble("width")*sx).put("height",rect.optDouble("height")*sy);
+            rect.put("x",rect.optDouble("x")*scale).put("y",rect.optDouble("y")*scale)
+                .put("width",rect.optDouble("width")*scale).put("height",rect.optDouble("height")*scale);
         }
     }
     static void execute(Context app,WebView web,JSONObject p,AgentClient.ResultCallback cb){
@@ -171,6 +175,32 @@ final class AgentVision {
         try{return NativeKeyboard.foreground()&&root.isShown()&&root.isAttachedToWindow()&&root.getRootView()==NativeKeyboard.window().getDecorView();}
         catch(Exception e){return false;}
     }
+    /** The window is in screen pixels. A desktop tab may be much wider than its scaled display. */
+    static Rect windowBounds(View root){
+        int[] location=new int[2];root.getLocationInWindow(location);
+        int width=Math.round(root.getWidth()*root.getScaleX()),height=Math.round(root.getHeight()*root.getScaleY());
+        return new Rect(location[0],location[1],location[0]+width,location[1]+height);
+    }
+    private static PrivateWebCapture.Result webResult(Context app,WebView web,JSONObject info,AgentClient.ResultCallback cb){
+        return new PrivateWebCapture.Result(){
+            public void ready(Bitmap bitmap){
+                try{
+                    if(!cb.isActive()||!BrowserWebState.alive(web)||!AgentClient.get(app).isPreviewAllowed()
+                            ||PrivateWebCapture.protectedWindow(web)||!context(web).equals(info.getString("context")))
+                        throw new Exception("Onglet indisponible ou capture annulée.");
+                    boolean software=info.has("capture_limitation");
+                    finish(bitmap,info,software?"retained_view_render":"private_webview_pixels",cb,software?null:web);
+                }catch(Exception e){if(!bitmap.isRecycled())bitmap.recycle();cb.finish(false,e.getMessage());}
+            }
+            public void unavailable(String reason){
+                try{
+                    if(!cb.isActive()||!BrowserWebState.alive(web)||!AgentClient.get(app).isPreviewAllowed()
+                            ||PrivateWebCapture.protectedWindow(web))throw new Exception("Aperçu indisponible ou protégé.");
+                    AgentVision.unavailable(web,info,reason,cb);
+                }catch(Exception e){cb.finish(false,e.getMessage());}
+            }
+        };
+    }
     private static void capture(Context app,WebView web,View root,JSONObject p,JSONObject info,AgentClient.ResultCallback cb){
         try{
             if(!p.optBoolean("capture",false)){cb.finish(true,info.toString());return;}
@@ -182,10 +212,8 @@ final class AgentVision {
             final boolean foreground=NativeKeyboard.foreground();
             if(isWeb&&!visibleWindow(root)){
                 AgentClient.ResultCallback captureOwner=AgentControl.lease(web,false,cb);
-                PrivateWebCapture.capture(app,web,info,captureOwner,new PrivateWebCapture.Result(){
-                    public void ready(Bitmap bitmap){try{finish(bitmap,info,"private_webview_pixels",captureOwner,web);}catch(Exception e){captureOwner.finish(false,e.getMessage());}}
-                    public void unavailable(String reason){try{AgentVision.unavailable(web,info,reason,captureOwner);}catch(Exception e){captureOwner.finish(false,e.getMessage());}}
-                });return;
+                PrivateWebCapture.capture(app,web,info,captureOwner,webResult(app,web,info,captureOwner));
+                return;
             }
             final Window window=NativeKeyboard.window();
             if(window!=null&&(window.getAttributes().flags&WindowManager.LayoutParams.FLAG_SECURE)!=0)
@@ -198,36 +226,44 @@ final class AgentVision {
             Bitmap bitmap=Bitmap.createBitmap(info.getInt("image_width"),info.getInt("image_height"),Bitmap.Config.ARGB_8888);
             if(Build.VERSION.SDK_INT>=26&&window!=null&&foreground&&root.isAttachedToWindow()){
                 try{
+                    Rect bounds=isWeb?windowBounds(root):null;
                     PixelCopy.OnPixelCopyFinishedListener listener=status->{
                         if(!cb.isActive()){bitmap.recycle();return;}
                         try{
                             if(target(p,web)!=root||!context(root).equals(info.getString("context"))||!visibleWindow(root))
                                 throw new Exception("Écran remplacé pendant la capture.");
+                            if(!AgentClient.get(app).isPreviewAllowed()
+                                    ||(window.getAttributes().flags&WindowManager.LayoutParams.FLAG_SECURE)!=0)
+                                throw new Exception("Autorisation de capture retirée.");
+                            if(isWeb&&!bounds.equals(windowBounds(root)))throw new Exception("Affichage déplacé pendant la capture.");
                             if(status==PixelCopy.SUCCESS){
                                 info.put("visual_verified",true);
                                 finish(bitmap,info,isWeb?"webview_window_pixels":"window_pixels",cb,isWeb?web:null);
                             }else if(isWeb){
                                 bitmap.recycle();
-                                unavailable(web,info,"PixelCopy indisponible ("+status+") ; contrôles DOM actuels disponibles.",cb);
+                                PrivateWebCapture.retained(web,info,webResult(app,web,info,cb));
                             }else draw(root,bitmap,info,cb);
                         }catch(Exception e){if(!bitmap.isRecycled())bitmap.recycle();cb.finish(false,e.getMessage());}
                     };
                     if(isWeb){
-                        int[] location=new int[2];root.getLocationInWindow(location);
-                        Rect bounds=new Rect(location[0],location[1],
-                            location[0]+root.getWidth(),location[1]+root.getHeight());
-                        if(bounds.left<0||bounds.top<0||bounds.isEmpty())
+                        // PixelCopy silently clamps oversized rectangles. A cropped picture must
+                        // never be stretched into a full-tab coordinate reference.
+                        Rect visible=new Rect();
+                        if(bounds.left<0||bounds.top<0||bounds.isEmpty()
+                                ||bounds.right>window.getDecorView().getWidth()||bounds.bottom>window.getDecorView().getHeight()
+                                ||!root.getGlobalVisibleRect(visible)||visible.width()+1<bounds.width()||visible.height()+1<bounds.height())
                             throw new IllegalArgumentException("WebView partiellement hors écran");
-                        PixelCopy.request(window,bounds,bitmap,listener,WorkspaceCommands.UI);
+                        // The platform may offset the request rectangle by surface insets.
+                        PixelCopy.request(window,new Rect(bounds),bitmap,listener,WorkspaceCommands.UI);
                     }else PixelCopy.request(window,bitmap,listener,WorkspaceCommands.UI);
                     return;
                 }catch(IllegalArgumentException ignored){
                     if(isWeb){bitmap.recycle();
-                        unavailable(web,info,"WebView hors zone capturable ; contrôles DOM actuels disponibles.",cb);return;}
+                        PrivateWebCapture.retained(web,info,webResult(app,web,info,cb));return;}
                 }
             }
             if(isWeb){bitmap.recycle();
-                unavailable(web,info,"Pixels WebView actuels indisponibles ; contrôles DOM actuels disponibles.",cb);return;}
+                PrivateWebCapture.retained(web,info,webResult(app,web,info,cb));return;}
             draw(root,bitmap,info,cb);
         }catch(Exception e){cb.finish(false,e.getMessage()==null?"Vision indisponible.":e.getMessage());}
     }
@@ -255,7 +291,7 @@ final class AgentVision {
         finish(bitmap,info,source,cb,null);
     }
     private static void finish(Bitmap bitmap,JSONObject info,String source,AgentClient.ResultCallback cb,WebView web)throws Exception{
-        byte[] bytes=null;try{for(int quality=65;quality>=17;quality-=12){ByteArrayOutputStream out=new ByteArrayOutputStream();bitmap.compress(Bitmap.CompressFormat.JPEG,quality,out);bytes=out.toByteArray();if(bytes.length<=140000)break;}}finally{bitmap.recycle();}
+        byte[] bytes=null;try{for(int quality=65;quality>=17;quality-=12){ByteArrayOutputStream out=new ByteArrayOutputStream();if(!bitmap.compress(Bitmap.CompressFormat.JPEG,quality,out)||out.size()==0)throw new Exception("Encodage JPEG indisponible.");bytes=out.toByteArray();if(bytes.length<=140000)break;}}finally{bitmap.recycle();}
         if(bytes==null||bytes.length>140000)throw new Exception("Capture trop volumineuse.");
         info.put("capture_source",source).put("capture_available",true)
             .put("capture_status",source.equals("retained_view_render")?"unverified":"current")

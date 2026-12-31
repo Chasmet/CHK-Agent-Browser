@@ -45,3 +45,6 @@ java -cp "$task_tmp" com.chk.agentbrowser.SessionPowerChecks
 
 javac -d "$task_tmp" "$browser_src/BrowserLoadQueue.java" validation/BrowserLoadQueueChecks.java
 java -cp "$task_tmp" com.chk.agentbrowser.BrowserLoadQueueChecks
+
+javac -d "$task_tmp" "$browser_src/DesktopGeometry.java" validation/DesktopGeometryChecks.java
+java -cp "$task_tmp" com.chk.agentbrowser.DesktopGeometryChecks

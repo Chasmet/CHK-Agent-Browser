@@ -79,8 +79,10 @@ public class MainActivity extends Activity {
                     status="Local 3 · action : "+snapshot.optString("last_action","en cours");
             }catch(Exception ignored){}
         }
-        badge.setText(status);
-        badge.setContentDescription(status+" ; toucher pour les réglages");
+        if(!android.text.TextUtils.equals(status,badge.getText())){
+            badge.setText(status);
+            badge.setContentDescription(status+" ; toucher pour les réglages");
+        }
         badge.setVisibility(local3Active||agentClient.isEnabled()||Local2Client.get(MainActivity.this).enabled()?View.VISIBLE:View.GONE);
         transferHandler.postDelayed(this,3000);
     }};
@@ -279,7 +281,9 @@ public class MainActivity extends Activity {
             }
         });
         web.setOnScrollChangeListener((view,x,y,oldX,oldY)->{
-            if(web!=current||focusMode||!"browser".equals(activeSpace))return;
+            if(web!=current||focusMode||!resumed||!"browser".equals(activeSpace))return;
+            // Programmatic scrolling must not resize a desktop page during a click.
+            if(BrowserViewport.desktop(this,web,web.getUrl())||agentBusy())return;
             int delta=y-oldY;
             if(delta>8&&y>260)setBottomNavCollapsed(true);
             else if(delta< -8||y<48)setBottomNavCollapsed(false);
@@ -317,7 +321,7 @@ public class MainActivity extends Activity {
             }
             @Override public void onHideCustomView(){hideFullScreenVideo();}
             @Override public void onProgressChanged(WebView v,int percentage){
-                if(v==current){progress.setVisibility(percentage>=100?View.GONE:View.VISIBLE);progress.setProgress(percentage);}
+                if(v==current){progress.setVisibility(percentage>=100?View.INVISIBLE:View.VISIBLE);progress.setProgress(percentage);}
             }
             @Override public void onReceivedTitle(WebView v,String title){if(v==current)refreshTabs();}
             @Override public boolean onCreateWindow(WebView view,boolean isDialog,boolean isUserGesture,android.os.Message resultMsg){
@@ -367,7 +371,7 @@ public class MainActivity extends Activity {
     private void pageError(WebView web,String message,String url){
         pageErrors.put(web,message);
         pageErrorUrls.put(web,url);
-        if(web==current){progress.setVisibility(View.GONE);if(home!=null)home.revealWeb();updatePageError();}
+        if(web==current){progress.setVisibility(View.INVISIBLE);if(home!=null)home.revealWeb();updatePageError();}
     }
     private void cancelMediaChooser(){
         WorkspaceMediaChooser old=mediaChooser;mediaChooser=null;mediaChooserWeb=null;
@@ -402,20 +406,21 @@ public class MainActivity extends Activity {
     }
     private void select(WebView web){
         if(!tabs.contains(web))return;
+        if(current==web&&web.getParent()==container)return;
         if(current!=null)container.removeView(current);
         current=web;
         if(web.getParent() instanceof ViewGroup)((ViewGroup)web.getParent()).removeView(web);
-        container.addView(web,new FrameLayout.LayoutParams(-1,-1));
-        if(!resumed&&agentClient.isAutonomous())AgentVision.ensureMeasured(web);
-        container.post(()->{if(current==web)BrowserViewport.apply(this,web,web.getUrl()==null?BrowserWebState.url(web):web.getUrl());});
         String page=web.getUrl()==null?BrowserWebState.url(web):web.getUrl();
+        container.addView(web,BrowserViewport.initialLayout(this,web,container,page));
+        if(container.getWidth()>0&&container.getHeight()>0)BrowserViewport.apply(this,web,page);
+        if(!resumed&&agentClient.isAutonomous())AgentVision.ensureMeasured(web);
         address.setText(page);
         if(home!=null)home.page(page);
         if(bottomNavCollapsed){
             bottomNavCollapsed=false;
             findViewById(R.id.space_nav).setVisibility(focusMode?View.GONE:View.VISIBLE);
         }
-        progress.setVisibility(View.GONE);refreshTabs();updatePageError();updateDesktopToggle();
+        progress.setVisibility(View.INVISIBLE);refreshTabs();updatePageError();updateDesktopToggle();
         // Restored background tabs are lazy: only the selected tab loads over the network.
         if(web.getUrl()==null&&BrowserWebState.alive(web)&&!BrowserWebState.pendingPopup(web)){beginNavigation(web);web.loadUrl(page);}
         saveTabs();
@@ -500,6 +505,14 @@ public class MainActivity extends Activity {
         }
         super.onPause();
     }
+    @Override public boolean dispatchTouchEvent(android.view.MotionEvent event){
+        // Physical input reaches the Activity first. Agent gestures dispatch to
+        // their target view directly and therefore don't invalidate themselves.
+        int action=event.getActionMasked();
+        if(action==android.view.MotionEvent.ACTION_DOWN||action==android.view.MotionEvent.ACTION_UP
+                ||action==android.view.MotionEvent.ACTION_CANCEL)BrowserWebState.userTouch(current);
+        return super.dispatchTouchEvent(event);
+    }
     private boolean browserVisible(){
         return resumed&&hasWindowFocus()&&"browser".equals(activeSpace)&&current!=null&&current.isShown();
     }
@@ -510,8 +523,11 @@ public class MainActivity extends Activity {
             if(current!=null)AgentVision.ensureMeasured(current);
             return;
         }
-        showSpace("browser");
+        if(!"browser".equals(activeSpace))showSpace("browser");
         if(home!=null)home.revealWeb();
+    }
+    private boolean agentBusy(){
+        return findViewById(R.id.agent_action).getVisibility()==View.VISIBLE;
     }
     private void verifyNavigation(WebView target,String requested,long before,int timeout,AgentClient.ResultCallback cb){
         final long deadline=android.os.SystemClock.elapsedRealtime()+Math.min(25000,Math.max(1000,timeout));
@@ -656,6 +672,7 @@ public class MainActivity extends Activity {
             public boolean isActive(){return originalCallback.isActive()&&!isFinishing()&&!isDestroyed();}
             public boolean isLocal2(){return originalCallback.isLocal2();}
             public boolean isLocal3(){return originalCallback.isLocal3();}
+            public String inputLease(){return originalCallback.inputLease();}
             public void finish(boolean ok,String result){transferHandler.post(()->{if(!isDestroyed())finishAgentAction(ok);});originalCallback.finish(ok,result);}
         };
         if(!agentClient.commandEnabled(callback)){callback.finish(false,callback.isLocal3()?"Local 3 désactivé.":callback.isLocal2()?"Local 2 désactivé.":"MCP Render désactivé par le propriétaire.");return;}
@@ -678,7 +695,9 @@ public class MainActivity extends Activity {
                     }
                 });return;
             }
-            if(args.optString("tool").equals("browser")||args.optString("target","native").equals("web"))prepareWebCommand();
+            // Passive reads and captures never switch the owner's current screen.
+            if(!"vision".equals(args.optString("tool"))&&!"observe".equals(args.optString("operation"))
+                &&(args.optString("tool").equals("browser")||args.optString("target","native").equals("web")))prepareWebCommand();
             DesktopCommands.execute(this,current,action,args,callback);return;
         }
         if(KeyboardCommands.handles(action,args)){
@@ -709,8 +728,10 @@ public class MainActivity extends Activity {
             }
             return;
         }
-        prepareWebCommand();
-        if(resumed)showAgentAction(action);
+        boolean passive="preview".equals(action)||"screenshot".equals(action)||"tabs".equals(action)||"list_tabs".equals(action)
+            ||"read_page".equals(action)||"get_page_status".equals(action)||"get_form".equals(action)||"wait_for_element".equals(action);
+        if(!passive)prepareWebCommand();
+        if(resumed&&!passive)showAgentAction(action);
         if(current==null){callback.finish(false,"Aucun onglet.");return;}
         if(PublicationJobs.ACTION_SUBMIT.equals(action)){
             PublicationBrowserCommands.submit(this,current,args,transferHandler,callback);
@@ -900,45 +921,7 @@ public class MainActivity extends Activity {
     }
 
     private void captureVisiblePreview(AgentClient.ResultCallback callback) {
-        if(!agentClient.isPreviewAllowed()){
-            callback.finish(false,"Active le partage des captures dans Réglages.");
-            return;
-        }
-        if(current==null||current.getWidth()<=0||current.getHeight()<=0){
-            callback.finish(false,"Le navigateur n'est pas encore prêt.");return;
-        }
-        try {
-            int w=current.getWidth(),h=current.getHeight();
-            float scale=Math.min(1f,540f/w);
-            // Limit height to avoid excessive memory use or traffic on cellular networks.
-            scale=Math.min(scale,960f/h);
-            int width=Math.max(1,Math.round(w*scale)),height=Math.max(1,Math.round(h*scale));
-            android.graphics.Bitmap bitmap=android.graphics.Bitmap.createBitmap(
-                width,height,android.graphics.Bitmap.Config.RGB_565);
-            android.graphics.Canvas canvas=new android.graphics.Canvas(bitmap);
-            canvas.drawColor(Color.WHITE);
-            canvas.scale(scale,scale);
-            current.draw(canvas);
-            byte[] bytes=null;
-            int quality=52;
-            for(int attempt=0;attempt<4;attempt++){
-                java.io.ByteArrayOutputStream stream=new java.io.ByteArrayOutputStream();
-                bitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG,quality,stream);
-                bytes=stream.toByteArray();
-                if(bytes.length<=150000)break;
-                quality-=12;
-            }
-            bitmap.recycle();
-            if(bytes==null||bytes.length>150000){
-                callback.finish(false,"Capture trop volumineuse.");return;
-            }
-            JSONObject result=new JSONObject();
-            result.put("url",current.getUrl()==null?"":current.getUrl());
-            result.put("jpeg_base64",android.util.Base64.encodeToString(bytes,android.util.Base64.NO_WRAP));
-            callback.finish(true,result.toString());
-        }catch(Exception e){
-            callback.finish(false,"Capture impossible : "+e.getClass().getSimpleName());
-        }
+        WebPreview.capture(this,current,callback);
     }
     private void hideFullScreenVideo(){if(fullScreenVideo==null)return;((ViewGroup)getWindow().getDecorView()).removeView(fullScreenVideo);fullScreenVideo=null;getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_VISIBLE);WebChromeClient.CustomViewCallback cb=fullScreenCallback;fullScreenCallback=null;if(cb!=null)cb.onCustomViewHidden();}
     private int agentActionGeneration;

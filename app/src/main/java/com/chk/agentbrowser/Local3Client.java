@@ -184,7 +184,7 @@ public final class Local3Client {
         final int session=generation;
         main.post(()->{
             if(session!=generation || !enabled() || !paired())return;
-            nextCapabilitySync=0;
+            // A network wake does not change the manifest for the current session.
             resume.request();
             if(!running)start();
             else if(!busy)schedule(session,1200L);
@@ -308,6 +308,7 @@ public final class Local3Client {
         try{
             c.setRequestMethod(method);c.setConnectTimeout(9000);c.setReadTimeout(25000);
             c.setInstanceFollowRedirects(false);c.setRequestProperty("Accept","application/json");
+            if(route.endsWith("/result"))c.setRequestProperty("Prefer","return=minimal");
             if(secret!=null)c.setRequestProperty("Authorization","Bearer "+secret);
             if(payload!=null){
                 byte[] bytes=payload.toString().getBytes(StandardCharsets.UTF_8);
@@ -506,7 +507,7 @@ public final class Local3Client {
                 if(session!=generation||!running||!enabled())return;
                 errors=Math.min(8,errors+1);
                 status="Connexion Local 3 indisponible : "+safe(e);
-                delay=Math.min(45000L,3500L << Math.min(3,errors));
+                delay=SessionPowerPolicy.local3Backoff(errors,e.getMessage());
             }finally{
                 busy=false;
                 // The new session may have tried to start while the old request was still busy.

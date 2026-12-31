@@ -1,3 +1,10 @@
+# Mode PC et navigation autonome
+
+- CHK conserve les dimensions de chaque onglet PC lors du passage en arrière-plan. Les messages du pilote et la barre de progression gardent une place stable. Les fenêtres courtes en paysage utilisent la hauteur disponible.
+- Les clics, les zones défilantes et les boutons d’importation utilisent la même échelle sur les deux axes. Un toucher manuel invalide les coordonnées déjà observées. Les clics vérifiés contrôlent à nouveau la cible avant l’envoi.
+- La capture laisse l’onglet affiché en place. Les onglets détachés utilisent une surface privée réduite. CHK indique les limites des aperçus logiciels, notamment pour la vidéo.
+- Local 3 reprend plus vite après une coupure passagère et peut recevoir une confirmation courte du serveur PC. La liste distante des notes masque les extraits et les adresses sources.
+
 # Lecteur GLB de Fichiers et aperçus 3D
 
 - Correction des créatures invisibles dont la texture WebP est aussi un masque de transparence. Le lecteur et le moteur hors écran préparent la texture localement, sans toucher au GLB enregistré.

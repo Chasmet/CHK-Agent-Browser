@@ -26,6 +26,8 @@ final class BrowserViewport {
     private static final Handler UI=new Handler(Looper.getMainLooper());
     private static final Map<WebView,Map<String,Mode>> OVERRIDES=new WeakHashMap<>();
     private static final Map<WebView,boolean[]> WIDE_SETTINGS=new WeakHashMap<>();
+    // A tab keeps its last real desktop size even while no Activity owns it.
+    private static final Map<WebView,DesktopGeometry> DESKTOP_SIZES=new WeakHashMap<>();
     private static final String PROBE="(function(){return JSON.stringify({css_width:innerWidth,css_height:innerHeight,client_width:document.documentElement.clientWidth,ready:document.readyState,url:location.href})})()";
     private static final class Mode {
         final boolean desktop;
@@ -155,33 +157,50 @@ final class BrowserViewport {
             }
         }
     }
+    static FrameLayout.LayoutParams initialLayout(Context app,WebView web,ViewGroup parent,String url){
+        Mode mode=mode(app,web,url);
+        if(!mode.desktop)return new FrameLayout.LayoutParams(-1,-1,Gravity.TOP|Gravity.LEFT);
+        DesktopGeometry size=desktopSize(app,web,parent,mode);
+        return new FrameLayout.LayoutParams(size.width,size.height,Gravity.TOP|Gravity.LEFT);
+    }
+    private static DesktopGeometry desktopSize(Context app,WebView web,ViewGroup parent,Mode mode){
+        int w=dp(app,mode.width);
+        int fallback=dp(app,mode.width==1920?1080:768);
+        DesktopGeometry size=DesktopGeometry.resolve(w,fallback,
+            parent==null?0:parent.getWidth(),parent==null?0:parent.getHeight(),DESKTOP_SIZES.get(web));
+        DESKTOP_SIZES.put(web,size);
+        return size;
+    }
     static void apply(Context app,WebView web,String url){
         if(!BrowserWebState.alive(web))return;
         Mode mode=mode(app,web,url);
         ViewGroup parent=container(web);
-        int w=expectedWidth(app,parent,mode);
-        float scale=mode.desktop&&parent!=null?Math.min(1f,parent.getWidth()/(float)w):1f;
-        int desktopHeight=mode.width==1920?1080:768;
-        int h=parent==null?dp(app,mode.desktop?desktopHeight:960):
-            mode.desktop?Math.max(dp(app,desktopHeight),Math.min(dp(app,2800),Math.round(parent.getHeight()/scale))):parent.getHeight();
+        DesktopGeometry desktop=mode.desktop?desktopSize(app,web,parent,mode):null;
+        if(desktop==null)DESKTOP_SIZES.remove(web);
+        int w=desktop==null?expectedWidth(app,parent,mode):desktop.width;
+        int h=desktop==null?(parent==null?dp(app,960):parent.getHeight()):desktop.height;
+        // A retained tab may sit under a private capture parent. Its display-only
+        // transform belongs to that parent until the tab returns to the main window.
+        float scale=desktop==null?1f:parent==null&&web.getParent()!=null?web.getScaleX():parent==null?1f:desktop.scale;
         if(parent!=null){
-            FrameLayout.LayoutParams lp=new FrameLayout.LayoutParams(
-                mode.desktop?w:ViewGroup.LayoutParams.MATCH_PARENT,
-                mode.desktop?h:ViewGroup.LayoutParams.MATCH_PARENT,
-                Gravity.TOP|Gravity.LEFT);
+            int lw=mode.desktop?w:ViewGroup.LayoutParams.MATCH_PARENT;
+            int lh=mode.desktop?h:ViewGroup.LayoutParams.MATCH_PARENT;
             ViewGroup.LayoutParams old=web.getLayoutParams();
-            if(old==null||old.width!=lp.width||old.height!=lp.height)web.setLayoutParams(lp);
+            if(old==null||old.width!=lw||old.height!=lh)
+                web.setLayoutParams(new FrameLayout.LayoutParams(lw,lh,Gravity.TOP|Gravity.LEFT));
         }
-        // Views detached, or hidden while Files is open, have no useful layout traversal.
-        if((parent==null||!web.isShown())&&(web.getWidth()!=w||web.getHeight()!=h)){
+        // A paused or detached view may not get another layout traversal.
+        if((parent==null||!web.isShown()||web.getWindowVisibility()!=View.VISIBLE)
+                &&(web.getWidth()!=w||web.getHeight()!=h)){
             web.measure(View.MeasureSpec.makeMeasureSpec(w,View.MeasureSpec.EXACTLY),
                 View.MeasureSpec.makeMeasureSpec(h,View.MeasureSpec.EXACTLY));
             web.layout(0,0,w,h);
         }
         applyLayoutPolicy(web,url,mode);
-        web.setPivotX(0f);web.setPivotY(0f);
-        if(Math.abs(web.getScaleX()-scale)>0.001f)web.setScaleX(scale);
-        if(Math.abs(web.getScaleY()-scale)>0.001f)web.setScaleY(scale);
+        if(web.getPivotX()!=0f||!web.isLaidOut())web.setPivotX(0f);
+        if(web.getPivotY()!=0f||!web.isLaidOut())web.setPivotY(0f);
+        if(Math.abs(web.getScaleX()-scale)>0.00001f)web.setScaleX(scale);
+        if(Math.abs(web.getScaleY()-scale)>0.00001f)web.setScaleY(scale);
     }
     static JSONObject info(Context app,WebView web)throws Exception {
         String url=web.getUrl()==null?BrowserWebState.url(web):web.getUrl();

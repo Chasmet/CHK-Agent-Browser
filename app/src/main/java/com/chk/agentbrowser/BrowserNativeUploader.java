@@ -130,8 +130,10 @@ public final class BrowserNativeUploader {
                 }
                 if(uris.length>1 && !target.optBoolean("multiple"))
                     throw new Exception("Ce champ n'accepte qu'un seul fichier.");
-                float x=(float)(target.getDouble("x")*web.getWidth()/target.getDouble("viewportWidth"));
-                float y=(float)(target.getDouble("y")*web.getHeight()/target.getDouble("viewportHeight"));
+                float scale=DesktopGeometry.pixelsPerCss(web.getWidth(),web.getHeight(),
+                    target.getDouble("viewportWidth"),target.getDouble("viewportHeight"));
+                float x=(float)(target.getDouble("x")*scale);
+                float y=(float)(target.getDouble("y")*scale);
                 if(!(x>0 && x<web.getWidth() && y>0 && y<web.getHeight()))
                     throw new Exception("Bouton d'importation hors écran.");
                 ACTIVE.put(web,pending);

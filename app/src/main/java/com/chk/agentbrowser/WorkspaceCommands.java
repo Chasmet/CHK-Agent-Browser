@@ -179,8 +179,16 @@ public final class WorkspaceCommands {
                 case "files_trash_manage":result=WorkspaceTrash.command(app,s,args);break;
                 case "files_audit":result=WorkspaceAudit.command(app,args);break;
                 case "files_restore":s.restore(args.getString("id"));result=new JSONObject().put("restored",true);break;
-                case "notes_list":result=s.notesFiltered(args.optString("query",""),args.optBoolean("deleted",false),
-                    args.has("folder_id")?args.optString("folder_id"):null,args.optBoolean("pinned_only",false),args.optInt("offset",0));break;
+                case "notes_list":{
+                    JSONArray notes=s.notesFiltered(args.optString("query",""),args.optBoolean("deleted",false),
+                    args.has("folder_id")?args.optString("folder_id"):null,args.optBoolean("pinned_only",false),args.optInt("offset",0));
+                    // Listing notes is not permission to include their contents or source URLs.
+                    for(int i=0;i<notes.length();i++){
+                        JSONObject note=notes.getJSONObject(i);
+                        note.remove("preview");note.remove("source_url");
+                    }
+                    result=notes;break;
+                }
                 case "notes_folders":result=s.noteFolders();break;
                 case "notes_folder_save":result=s.saveNoteFolder(args.optString("id",""),args.getString("name"),
                     args.optString("emoji","📁"),args.optString("color","#C97821"),

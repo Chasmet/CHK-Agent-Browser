@@ -5,6 +5,11 @@ public final class SessionPowerChecks {
         if (!ok) throw new AssertionError("Unexpected session power decision");
     }
     public static void main(String[] args) {
+        check(SessionPowerPolicy.local3Backoff(1, "timeout")==750L);
+        check(SessionPowerPolicy.local3Backoff(2, null)==1500L);
+        check(SessionPowerPolicy.local3Backoff(8, "HTTP 502")==45000L);
+        check(SessionPowerPolicy.local3Backoff(1, "HTTP 429")==45000L);
+        check(SessionPowerPolicy.local3Backoff(1, "HTTP 401")==45000L);
         check(!SessionPowerPolicy.recent(-1, 0));
         check(!SessionPowerPolicy.recent(3, 2));
         check(SessionPowerPolicy.recent(20, 120019));
@@ -39,6 +44,6 @@ public final class SessionPowerChecks {
         check(wake.nextDelay(1550, 45000) == 45000);
         wake.request();
         check(wake.nextDelay(1550, 45000) == 0);
-        System.out.println("PASS: bounded CPU leases, eco, stop and reconnect races (23 checks)");
+        System.out.println("PASS: bounded CPU leases, eco, stop and reconnect races (28 checks)");
     }
 }

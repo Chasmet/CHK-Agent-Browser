@@ -14,6 +14,9 @@ el.type='password';events=[];
 assert.equal(vm.runInNewContext(script,context),'Champ sensible bloqué');assert.equal(events.length,0);
 el.type='text';el.readOnly=true;
 assert.equal(vm.runInNewContext(script,context),'Champ non modifiable');
+el.readOnly=false;el.focus=()=>{el.type='password';};
+assert.equal(vm.runInNewContext(script,context),'Champ non modifiable');
+assert.equal(events.length,0,'Do not fill an input that became sensitive on focus');
 
 const makeNode=(type,label)=>({tagName:'INPUT',nodeType:1,type,name:label,placeholder:'',innerText:'',
     getClientRects:()=>[{}],getAttribute:()=>null,parentElement:null,previousElementSibling:null});
@@ -154,6 +157,26 @@ assert.equal(semanticClicks,1);
 semanticDocument.querySelectorAll=()=>[sendButton,{...sendButton}];
 assert.match(vm.runInNewContext(semanticClick,{document:semanticDocument}),/Libellé ambigu/);
 assert.equal(semanticClicks,1);
+// A zoomed viewport uses CSS coordinates. A sticky transparent layer can intercept
+// the centre without covering the whole button, or it can block every point.
+{
+  let scrolls=0,clicks=0,covered=false;
+  const view={innerWidth:1366,innerHeight:697,
+    visualViewport:{offsetLeft:140,offsetTop:200,width:384,height:360}};
+  const doc={defaultView:view,querySelectorAll:()=>[target]};
+  const target={...sendButton,ownerDocument:doc,contains:()=>false,
+    getBoundingClientRect:()=>({left:110,top:190,width:140,height:60}),
+    scrollIntoView(options){assert.equal(options.behavior,'instant');scrolls++;},
+    click(){clicks++;}};
+  const points=[];
+  doc.elementFromPoint=(x,y)=>{points.push([x,y]);return !covered&&y>230?target:{};};
+  assert.equal(vm.runInNewContext(semanticClick,{document:doc}),'Clic effectué');
+  assert.ok(points.length>1&&points.every(([x,y])=>x>=140&&y>=200&&x<250&&y<250));
+  assert.equal(clicks,1);assert.equal(scrolls,0);
+  covered=true;
+  assert.equal(vm.runInNewContext(semanticClick,{document:doc}),'Élément masqué ou recouvert');
+  assert.equal(clicks,1);assert.equal(scrolls,1);
+}
 // YouTube Studio uses role=menuitem (not a button). A stable semantic label
 // must target exactly the observed menu item, never an unrelated item.
 const menuDoc={};
@@ -217,6 +240,9 @@ assert.equal(JSON.parse(vm.runInNewContext(fs.readFileSync(root+'/form-verify.js
 assert.equal(JSON.parse(vm.runInNewContext(fs.readFileSync(root+'/form-fill.js','utf8'),formContext)).ok,true);
 assert.equal(field.value,'verified');
 assert.equal(JSON.parse(vm.runInNewContext(fs.readFileSync(root+'/form-verify.js','utf8'),formContext)).verified,true);
+field.value='old';field.focus=()=>{field.readOnly=true;};
+assert.equal(JSON.parse(vm.runInNewContext(fs.readFileSync(root+'/form-fill.js','utf8'),formContext)).ok,false);
+assert.equal(field.value,'old');field.readOnly=false;
 field.type='password';
 assert.equal(JSON.parse(vm.runInNewContext(fs.readFileSync(root+'/form-fill.js','utf8'),formContext)).ok,false);
 console.log('PASS: form readback, sensitive-field rejection and file-change receipt survives input reset');

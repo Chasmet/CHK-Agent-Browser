@@ -31,7 +31,7 @@ public final class VerifiedClick {
         final java.util.concurrent.atomic.AtomicBoolean done=new java.util.concurrent.atomic.AtomicBoolean();
         WebView web;
         String condition, expectedUrl, originalUrl;
-        long originalDocument;
+        long originalDocument, originalTouch;
         boolean urlOnly, attempted, acknowledged, reconciling;
         long reconcileUntil;
         int observationNumber;
@@ -50,6 +50,7 @@ public final class VerifiedClick {
         void prepare(WebView target,String proof,boolean onlyUrl,String url){
             web=target;condition=proof;expectedUrl=url;
             originalDocument=BrowserWebState.documentVersion(target);
+            originalTouch=BrowserWebState.touchVersion(target);
             originalUrl=target.getUrl()==null?"":target.getUrl();
             // Native URL proof must also be a transition: getUrl() can lead the DOM.
             urlOnly=onlyUrl&&(target.getUrl()==null||!target.getUrl().contains(url));
@@ -58,6 +59,11 @@ public final class VerifiedClick {
         // keep the exact same URL while replacing the original document.
         boolean sameDocument(){
             if(!isActive()||attempted)return false;
+            if(originalTouch!=BrowserWebState.touchVersion(web)){
+                finish(false,result("stale_target",false,false,
+                    "Intervention manuelle pendant la vérification. Aucun clic envoyé."));
+                return false;
+            }
             if(BrowserWebState.alive(web)&&originalDocument==BrowserWebState.documentVersion(web)
                 &&originalUrl.equals(web.getUrl()==null?"":web.getUrl()))return true;
             finish(false,result("stale_target",false,false,"La page a changé pendant la vérification. Aucun clic envoyé."));
@@ -74,7 +80,9 @@ public final class VerifiedClick {
         void reconcile(){
             if(!isActive()||reconciling)return;
             reconciling=true;
-            reconcileUntil=SystemClock.elapsedRealtime()+Math.min(9000L,timeout);
+            // After a positive JS receipt a final short read window suffices. Reserve the
+            // longer recovery window for interrupted navigations without a receipt.
+            reconcileUntil=SystemClock.elapsedRealtime()+Math.min(acknowledged?1500L:9000L,timeout);
             scheduleObservation(0);
         }
         void scheduleObservation(long delay){
@@ -92,7 +100,7 @@ public final class VerifiedClick {
             // even if the JavaScript callback is lost during a navigation.
             if((!acknowledged||reconciling)&&urlOnly&&expectedUrl!=null&&web.getUrl()!=null&&web.getUrl().contains(expectedUrl)){
                 finish(true,result("completed",sent(),true,
-                    "URL attendue observée après clic incertain, sans deuxième clic."));
+                    "Transition vers l’URL attendue observée, sans deuxième clic."));
                 return;
             }
             // A renderer transition may also discard the observation callback. Arm the
@@ -211,37 +219,51 @@ public final class VerifiedClick {
                 });return;
             }
         }
-        final Runnable[] waitButton=new Runnable[1];
-        waitButton[0]=()->{
-            if(!callback.sameDocument())return;
-            web.evaluateJavascript(condition,before->{
+        // A visible target must remain in the same position for two samples. Polling on
+        // Android's main handler also works when background Chromium throttles animation frames.
+        final String nonce=JSONObject.quote(java.util.UUID.randomUUID().toString());
+        final String prepare=BrowserScripts.prepareClick(JSONObject.quote(selector),condition,nonce,false);
+        final String recheck=BrowserScripts.prepareClick(JSONObject.quote(selector),condition,nonce,true);
+        handler.post(new Runnable(){
+            boolean pinned;
+            @Override public void run(){
                 if(!callback.sameDocument())return;
-                String state=value(before);
-                if("DONE".equals(state)){
-                    callback.finish(true,result("already_satisfied",false,observedCondition!=null,"Condition déjà satisfaite avant la demande : aucun clic supplémentaire, aucun geste envoyé."));return;
-                }
-                if(!"WAIT".equals(state)){
-                    callback.finish(false,"État avant le clic non vérifiable : "+state);return;
-                }
-                if(!waitEnabled){clickOnce(web,selector,callback,receipts,receiptId,fingerprint,semanticGuard);return;}
-                web.evaluateJavascript(BrowserScripts.clickState(JSONObject.quote(selector)),raw->{
+                web.evaluateJavascript(pinned?recheck:prepare,before->{
                     if(!callback.sameDocument())return;
-                    String status=value(raw);
-                    if("READY".equals(status)){
-                        clickOnce(web,selector,callback,receipts,receiptId,fingerprint,semanticGuard);
-                    }else if("WAIT".equals(status)||"MISSING".equals(status)){
-                        if(SystemClock.elapsedRealtime()-start>=timeout)
-                            callback.finish(false,"Bouton toujours désactivé/absent après attente ; aucun clic envoyé.");
-                        else handler.postDelayed(waitButton[0],150L);
-                    }else callback.finish(false,"Bouton non vérifiable : "+status);
+                    String state=value(before);
+                    if("DONE".equals(state)){
+                        callback.finish(true,result("already_satisfied",false,observedCondition!=null,
+                            "Condition déjà satisfaite avant la demande : aucun clic supplémentaire, aucun geste envoyé."));
+                    }else if("READY".equals(state)){
+                        clickOnce(web,selector,callback,receipts,receiptId,fingerprint,semanticGuard,nonce,observedCondition!=null);
+                    }else if("STALE".equals(state)){
+                        callback.finish(false,result("stale_target",false,false,
+                            "Cible remplacée ou modifiée. Relire la page. Aucun clic envoyé."));
+                    }else{
+                        boolean moving="MOVING".equals(state),covered="COVERED".equals(state);
+                        boolean missing="MISSING".equals(state),disabled="DISABLED".equals(state);
+                        if(!moving&&!covered&&!missing&&!disabled&&!"HIDDEN".equals(state)){
+                            callback.finish(false,"État avant le clic non vérifiable : "+state);return;
+                        }
+                        pinned|=moving||covered;
+                        long limit=waitEnabled?timeout:Math.min(timeout,850L);
+                        long delay=moving?64L:120L;
+                        if(SystemClock.elapsedRealtime()-start+delay<limit&&(waitEnabled||moving||covered||missing||"HIDDEN".equals(state))){
+                            handler.postDelayed(this,delay);
+                        }else{
+                            String reason=missing?"Élément introuvable":disabled?"Élément désactivé":
+                                moving?"Position instable":"Élément masqué ou recouvert";
+                            callback.finish(false,result("not_ready",false,false,reason+". Aucun clic envoyé."));
+                        }
+                    }
                 });
-            });
-        };
-        handler.post(waitButton[0]);
+            }
+        });
     }
 
     private static void clickOnce(WebView web,String selector,DeadlineCallback callback,
-                                  SharedPreferences receipts,String receiptId,String fingerprint,String semanticGuard){
+                                  SharedPreferences receipts,String receiptId,String fingerprint,String semanticGuard,
+                                  String nonce,boolean observedProof){
         if(!callback.sameDocument())return;
         // Fail closed if Android is interrupted between dispatch and confirmation.
         if(receipts!=null && !receipts.edit().putString(receiptId,fingerprint).commit()){
@@ -258,15 +280,21 @@ public final class VerifiedClick {
             +"&&!el.closest('[inert],[aria-hidden=true],[aria-disabled=true]')"
             +(callback.originalUrl.isEmpty()?"":"&&location.href===(new URL("+JSONObject.quote(callback.originalUrl)+")).href")
             +(semanticGuard==null?"":"&&("+semanticGuard+")(el)")+";}";
-        web.evaluateJavascript(BrowserScripts.click(JSONObject.quote(selector),guard),raw->{
+        web.evaluateJavascript(BrowserScripts.click(JSONObject.quote(selector),guard,nonce,callback.condition),raw->{
             if(!callback.isActive())return;
             if(raw==null||"null".equals(raw))return; // No acknowledgement during navigation.
             String clicked=value(raw);
             if(!"Clic effectué".equals(clicked)){
-                if(receipts!=null && ("Élément désactivé".equals(clicked)||"Élément masqué ou recouvert".equals(clicked)||
-                        "Élément introuvable".equals(clicked)||"Cible sémantique non confirmée".equals(clicked)))
-                    receipts.edit().remove(receiptId).commit();
-                callback.finish(false,"Aucun clic confirmé : "+clicked);return;
+                boolean already="Déjà satisfait".equals(clicked);
+                boolean unsent=already||"Condition illisible".equals(clicked)||"Cible déplacée ou remplacée".equals(clicked)
+                    ||"Élément désactivé".equals(clicked)||"Élément masqué ou recouvert".equals(clicked)
+                    ||"Élément introuvable".equals(clicked)||"Cible sémantique non confirmée".equals(clicked);
+                if(unsent&&receipts!=null)receipts.edit().remove(receiptId).commit();
+                if(already)callback.finish(true,result("already_satisfied",false,observedProof,
+                    "Condition devenue vraie avant l’envoi : aucun clic supplémentaire."));
+                else callback.finish(false,result(unsent?"not_ready":"unconfirmed",unsent?Boolean.FALSE:JSONObject.NULL,
+                    false,"Aucun clic confirmé : "+clicked));
+                return;
             }
             callback.acknowledged=true;
             callback.scheduleObservation(0);

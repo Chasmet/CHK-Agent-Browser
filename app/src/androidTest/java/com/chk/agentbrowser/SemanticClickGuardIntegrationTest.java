@@ -18,8 +18,7 @@ import static org.junit.Assert.*;
 public final class SemanticClickGuardIntegrationTest {
     private static final String URL="https://semantic-click.test/fixture";
 
-    @Test public void exactRowGuardRejectsDriftBeforeDispatch()throws Exception{
-        Instrumentation ins=InstrumentationRegistry.getInstrumentation();
+    private static WebView newWebView(Instrumentation ins){
         Context app=ins.getTargetContext();
         AtomicReference<WebView> ref=new AtomicReference<>();
         ins.runOnMainSync(()->{
@@ -29,7 +28,13 @@ public final class SemanticClickGuardIntegrationTest {
                 MeasureSpec.makeMeasureSpec(480,MeasureSpec.EXACTLY));
             web.layout(0,0,520,480);
         });
-        WebView web=ref.get();
+        return ref.get();
+    }
+
+    @Test public void exactRowGuardRejectsDriftBeforeDispatch()throws Exception{
+        Instrumentation ins=InstrumentationRegistry.getInstrumentation();
+        Context app=ins.getTargetContext();
+        WebView web=newWebView(ins);
         try{
             WebFixture.load(ins,web,URL,"<!doctype html><meta name='viewport' content='width=device-width,initial-scale=1'>"
                 +"<div role='row' id='creation' aria-label='Création A'><button id='edit' onclick='window.clicks++'>Modifier</button></div>"
@@ -48,6 +53,52 @@ public final class SemanticClickGuardIntegrationTest {
             eval(ins,web,"document.querySelector('#creation').setAttribute('aria-label','Création A');true");
             assertEquals(JSONObject.quote("Clic effectué"),
                 eval(ins,web,BrowserScripts.click(JSONObject.quote("#edit"),guard)));
+            assertEquals("1",eval(ins,web,"window.clicks"));
+        }finally{ins.runOnMainSync(web::destroy);}
+    }
+
+    @Test public void stableVisibleAreaRequiredForExactlyOneClick()throws Exception{
+        Instrumentation ins=InstrumentationRegistry.getInstrumentation();
+        WebView web=newWebView(ins);
+        try{
+            WebFixture.load(ins,web,URL,"<!doctype html><meta name='viewport' content='width=device-width,initial-scale=1'>"
+                +"<style>body{margin:0} #go{display:block;width:96px;height:40px}"
+                +"#cover{position:fixed;top:0;left:0;right:0;height:26px;z-index:10;opacity:0}</style>"
+                +"<button id='go' onclick='window.clicks++'>Voir</button><div id='cover'></div>"
+                +"<script>window.clicks=0;window.scrolls=0;"
+                +"document.querySelector('#go').scrollIntoView=()=>window.scrolls++;</script>","window.clicks===0");
+            String proof=BrowserScripts.condition("''","'Success!'","''");
+            String first=BrowserScripts.prepareClick("'#go'",proof,"'one'",false);
+            String next=BrowserScripts.prepareClick("'#go'",proof,"'one'",true);
+            String click=BrowserScripts.click("'#go'",null,"'one'",proof);
+
+            // The centre is covered, the bottom is visible. No needless scrolling or replay.
+            assertEquals(JSONObject.quote("MOVING"),eval(ins,web,first));
+            assertEquals(JSONObject.quote("READY"),eval(ins,web,next));
+            assertEquals(JSONObject.quote("Clic effectué"),eval(ins,web,click));
+            assertEquals(JSONObject.quote("Cible déplacée ou remplacée"),eval(ins,web,click));
+            assertEquals("0",eval(ins,web,"window.scrolls"));
+            assertEquals("1",eval(ins,web,"window.clicks"));
+
+            // A transparent overlay still intercepts input. Its removal needs two fresh samples.
+            eval(ins,web,"document.querySelector('#cover').style.height='100%';true");
+            assertEquals(JSONObject.quote("COVERED"),eval(ins,web,first));
+            assertEquals(JSONObject.quote("COVERED"),eval(ins,web,next));
+            assertEquals("1",eval(ins,web,"window.scrolls"));
+            eval(ins,web,"document.querySelector('#cover').remove();true");
+            assertEquals(JSONObject.quote("MOVING"),eval(ins,web,next));
+            assertEquals(JSONObject.quote("READY"),eval(ins,web,next));
+            eval(ins,web,"document.querySelector('#go').style.marginTop='18px';true");
+            assertEquals(JSONObject.quote("Cible déplacée ou remplacée"),eval(ins,web,click));
+
+            // A virtual list can replace a node without changing either selector or label.
+            assertEquals(JSONObject.quote("MOVING"),eval(ins,web,first));
+            eval(ins,web,"var b=document.querySelector('#go');b.replaceWith(b.cloneNode(true));true");
+            assertEquals(JSONObject.quote("STALE"),eval(ins,web,next));
+            assertEquals(JSONObject.quote("MOVING"),eval(ins,web,first));
+            assertEquals(JSONObject.quote("READY"),eval(ins,web,next));
+            eval(ins,web,"document.body.append('Success!');true");
+            assertEquals(JSONObject.quote("Déjà satisfait"),eval(ins,web,click));
             assertEquals("1",eval(ins,web,"window.clicks"));
         }finally{ins.runOnMainSync(web::destroy);}
     }

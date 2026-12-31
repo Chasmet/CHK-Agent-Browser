@@ -17,7 +17,8 @@ final class BrowserScroll {
         if(!java.util.Arrays.asList("up","down","left","right").contains(direction)||selector.length()>350||until.length()>180){
             callback.finish(false,"Paramètres de défilement invalides.");return;
         }
-        final int pixels=Math.max(60,Math.min(2400,args.optInt("pixels",Math.max(350,(int)(target.getHeight()*0.6f)))));
+        // Let the page choose its default in CSS pixels, never in Android view pixels.
+        final int pixels=args.has("pixels")?Math.max(60,Math.min(2400,args.optInt("pixels",350))):0;
         final int limit=Math.max(1,Math.min(20,args.optInt("max_steps",1)));
         final String script=BrowserScripts.scrollContainer(direction,pixels,selector,until);
         new Runnable(){
