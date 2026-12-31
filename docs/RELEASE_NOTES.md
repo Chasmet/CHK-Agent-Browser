@@ -1,3 +1,10 @@
+# WebView PC : conservation du moteur de rendu
+
+- Un onglet PC ou plus grand que la surface de composition n’est plus transféré vers une fenêtre privée, même si son aperçu logiciel est vide. Sa taille, son parent, son contexte, son zoom et sa session restent en place.
+- À partir d’Android 10, un rendu matériel hors écran de taille limitée est tenté si l’aperçu logiciel est indisponible. Lorsque Chromium ne produit pas de pixels, les contrôles DOM restent accessibles. Les aperçus sur place sont identifiés comme non vérifiés.
+- La zone CSS et la révision DOM sont relues avant et après le rendu. Un changement entraîne le rejet de l’image, sans redimensionnement forcé.
+- Régression : deux captures d’un onglet PC blanc de 4440 × 7093 pixels ne doivent provoquer aucun rattachement, aucune modification de layout ou de hauteur CSS.
+
 # Capture en mode PC
 
 - Les grands onglets PC détachés privilégient une capture sur place sans changement de fenêtre. Cet aperçu logiciel reste identifié comme tel et peut omettre certaines vidéos.

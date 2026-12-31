@@ -18,6 +18,12 @@ final class DesktopGeometry {
         if(reusable&&previous.height==height&&previous.scale==scale)return previous;
         return new DesktopGeometry(width,height,scale);
     }
+    /** Moving a virtual PC viewport into a phone-sized window changes Chromium's
+     * compositor viewport; even unchanged View bounds don't protect it. */
+    static boolean requiresInPlaceCapture(int width,int height,int screenWidth,int screenHeight,boolean desktop){
+        return desktop||width>Math.min(1080,Math.max(1,screenWidth))
+                ||height>Math.min(1920,Math.max(1,screenHeight));
+    }
     // Allow subpixel rounding, never a keyboard-sized crop or a zoom change.
     static boolean sameViewport(double w,double h,double nextW,double nextH){
         return w>0&&h>0&&nextW>0&&nextH>0&&Math.abs(w-nextW)<1&&Math.abs(h-nextH)<1;

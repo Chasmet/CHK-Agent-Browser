@@ -14,6 +14,12 @@ public final class DesktopGeometryChecks {
         DesktopGeometry landscape=DesktopGeometry.resolve(6240,3510,2270,750,desktop);
         check(landscape.height<3510&&Math.round(landscape.height*landscape.scale)==750);
         check(DesktopGeometry.resolve(6240,3510,0,0,desktop).height==3510);
+        // Reproduces the phone's PC dimensions and the small private surface.
+        check(DesktopGeometry.requiresInPlaceCapture(4440,7093,1200,2256,true));
+        check(DesktopGeometry.requiresInPlaceCapture(4440,7093,1200,2256,false));
+        check(DesktopGeometry.requiresInPlaceCapture(720,1000,1200,2256,true));
+        check(DesktopGeometry.requiresInPlaceCapture(900,2000,1200,2256,false));
+        check(!DesktopGeometry.requiresInPlaceCapture(360,640,1200,2256,false));
         check(DesktopGeometry.sameViewport(1366.15,2182.46,1366,2182));
         check(!DesktopGeometry.sameViewport(1366.15,2182.46,1366.15,693.85));
         check(!DesktopGeometry.sameViewport(1366,2182,1024,2182));

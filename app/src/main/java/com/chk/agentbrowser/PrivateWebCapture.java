@@ -27,6 +27,16 @@ final class PrivateWebCapture {
         if(protectedWindow(web)){result.unavailable("Fenêtre protégée.");return;}
         if(BrowserRecording.owns(web)){BrowserRecording.capture(web,info,result);return;}
         if(AgentVision.visibleWindow(web)){result.unavailable("Onglet revenu au premier plan. Actualise l’observation.");return;}
+        // A PC renderer must never be attached to a different window solely for
+        // a screenshot. Chromium can permanently clamp its visualViewport to the
+        // physical display height even when the native View bounds are unchanged.
+        android.util.DisplayMetrics metrics=app.getResources().getDisplayMetrics();
+        if(DesktopGeometry.requiresInPlaceCapture(web.getWidth(),web.getHeight(),
+                metrics.widthPixels,metrics.heightPixels,BrowserViewport.desktop(app,web,web.getUrl()))){
+            if(info.has("css_height"))captureInPlace(app,web,info,owner,result);
+            else retained(web,info,result);
+            return;
+        }
         if(web.getParent()!=null||web.isAttachedToWindow()||android.os.Build.VERSION.SDK_INT<26
                 ||(long)web.getWidth()*web.getHeight()>36_000_000L){
             // A paused Activity can return at any time. Its tab must remain in place.
@@ -56,23 +66,95 @@ final class PrivateWebCapture {
         });
     }
     private static void captureDetached(Context app,WebView web,JSONObject info,AgentClient.ResultCallback owner,Result result){
-        // An oversized PC tab can acquire a phone-sized visual viewport when
-        // attached to a Presentation. Prefer drawing it where it already lives.
-        if(web.getWidth()>app.getResources().getDisplayMetrics().widthPixels
-                &&info.optDouble("css_height",0)>0){
-            retained(web,info,new Result(){
-                public void ready(Bitmap image){result.ready(image);}
-                public void unavailable(String why){
-                    if(!owner.isActive()||!BrowserWebState.alive(web)||web.getParent()!=null
-                            ||web.isAttachedToWindow()||protectedWindow(web)){
-                        result.unavailable(why);return;
-                    }
-                    new Session(app,web,info,owner,result).start();
-                }
-            });
+        // Recheck because the foreground owner or the dimensions may have
+        // changed during the asynchronous DOM observation.
+        android.util.DisplayMetrics metrics=app.getResources().getDisplayMetrics();
+        if(DesktopGeometry.requiresInPlaceCapture(web.getWidth(),web.getHeight(),
+                metrics.widthPixels,metrics.heightPixels,BrowserViewport.desktop(app,web,web.getUrl()))){
+            captureInPlace(app,web,info,owner,result);
             return;
         }
         new Session(app,web,info,owner,result).start();
+    }
+
+    private static boolean sameViewport(JSONObject original,JSONObject current){
+        return DesktopGeometry.sameViewport(original.optDouble("css_width"),original.optDouble("css_height"),
+                current.optDouble("css_width"),current.optDouble("css_height"))
+            &&Math.abs(original.optDouble("viewport_x",0)-current.optDouble("viewport_x",0))<1
+            &&Math.abs(original.optDouble("viewport_y",0)-current.optDouble("viewport_y",0))<1;
+    }
+
+    private static void copyObservation(JSONObject info,JSONObject current)throws Exception{
+        java.util.Iterator<String> keys=current.keys();
+        while(keys.hasNext()){String key=keys.next();info.put(key,current.get(key));}
+    }
+
+    private static void captureInPlace(Context app,WebView web,JSONObject info,AgentClient.ResultCallback owner,Result result){
+        // Refresh before drawing. Unlike Session, no scale, parent, window,
+        // visibility, focus, layout or context is changed on the live WebView.
+        AgentVision.observeWeb(app,web,new AgentVision.Observation(){
+            public void failed(String reason){result.unavailable(reason);}
+            public void ready(JSONObject current){
+                if(!inPlaceValid(web,info,owner)||!info.optString("context").equals(current.optString("context"))
+                        ||!sameViewport(info,current)){
+                    result.unavailable("Onglet ou zone visible modifiés avant la capture.");return;
+                }
+                try{copyObservation(info,current);}catch(Exception e){result.unavailable("Observation indisponible.");return;}
+                Result checked=new Result(){
+                    public void ready(Bitmap image){verifyInPlace(app,web,info,owner,result,image,null);}
+                    public void unavailable(String why){verifyInPlace(app,web,info,owner,result,null,why);}
+                };
+                retained(web,info,new Result(){
+                    public void ready(Bitmap image){checked.ready(image);}
+                    public void unavailable(String why){
+                        if(!inPlaceValid(web,info,owner)||android.os.Build.VERSION.SDK_INT<29){
+                            checked.unavailable(why);return;
+                        }
+                        InPlaceWebRenderer.capture(web,info,owner,new Result(){
+                            public void ready(Bitmap image){
+                                try{info.put("capture_limitation","Rendu matériel hors écran de l’onglet, sans déplacement. Certaines surfaces externes peuvent manquer.")
+                                        .put("retained_capture_engine","hardware_render_node");}
+                                catch(Exception e){image.recycle();checked.unavailable("Métadonnées indisponibles.");return;}
+                                checked.ready(image);
+                            }
+                            public void unavailable(String reason){checked.unavailable(reason);}
+                        });
+                    }
+                });
+            }
+        });
+    }
+
+    private static boolean inPlaceValid(WebView web,JSONObject info,AgentClient.ResultCallback owner){
+        return owner.isActive()&&BrowserWebState.alive(web)&&!protectedWindow(web)
+                &&!BrowserRecording.owns(web)&&!AgentVision.visibleWindow(web)
+                &&AgentVision.context(web).equals(info.optString("context"));
+    }
+
+    private static void verifyInPlace(Context app,WebView web,JSONObject info,AgentClient.ResultCallback owner,Result result,Bitmap image,String reason){
+        if(!inPlaceValid(web,info,owner)){
+            if(image!=null)image.recycle();
+            result.unavailable("Onglet modifié pendant la capture.");return;
+        }
+        AgentVision.observeWeb(app,web,new AgentVision.Observation(){
+            public void ready(JSONObject current){
+                if(!inPlaceValid(web,info,owner)||!sameViewport(info,current)){
+                    if(image!=null)image.recycle();
+                    result.unavailable("Zone visible modifiée : aperçu écarté.");return;
+                }
+                boolean revisionMatches=info.optString("revision").equals(current.optString("revision"));
+                try{copyObservation(info,current);}catch(Exception e){
+                    if(image!=null)image.recycle();
+                    result.unavailable("Observation indisponible.");return;
+                }
+                if(image!=null&&revisionMatches)result.ready(image);
+                else{
+                    if(image!=null)image.recycle();
+                    result.unavailable(image!=null?"La page a changé pendant le rendu. Contrôles DOM actualisés.":reason);
+                }
+            }
+            public void failed(String why){if(image!=null)image.recycle();result.unavailable(why);}
+        });
     }
 
     static boolean protectedWindow(WebView web){
@@ -136,6 +218,11 @@ final class PrivateWebCapture {
                 expected=info.getString("context");
                 if(!expected.equals(AgentVision.context(web)))throw new Exception("Onglet redimensionné avant la capture.");
                 int width=web.getWidth(),height=web.getHeight();
+                android.util.DisplayMetrics metrics=app.getResources().getDisplayMetrics();
+                if(DesktopGeometry.requiresInPlaceCapture(width,height,metrics.widthPixels,metrics.heightPixels,
+                        BrowserViewport.desktop(app,web,web.getUrl()))){
+                    fail("Capture privée interdite pour ce grand onglet : conservation du rendu PC.");return;
+                }
                 int outWidth=info.getInt("image_width"),outHeight=info.getInt("image_height");
                 if(width<=0||height<=0||outWidth<1||outHeight<1||outWidth>720||outHeight>960)
                     throw new Exception("Dimensions de capture privée invalides.");
