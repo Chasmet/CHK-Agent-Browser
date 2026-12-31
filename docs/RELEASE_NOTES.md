@@ -1,3 +1,8 @@
+# Capture en mode PC
+
+- Les grands onglets PC détachés privilégient une capture sur place sans changement de fenêtre. Cet aperçu logiciel reste identifié comme tel et peut omettre certaines vidéos.
+- Si cet aperçu est vide, la capture privée refuse les images dont la zone visible a changé. Les commandes de lecture de la page restent disponibles.
+
 # Mode PC et navigation autonome
 
 - CHK conserve les dimensions de chaque onglet PC lors du passage en arrière-plan. Les messages du pilote et la barre de progression gardent une place stable. Les fenêtres courtes en paysage utilisent la hauteur disponible.

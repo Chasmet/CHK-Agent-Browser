@@ -14,6 +14,10 @@ public final class DesktopGeometryChecks {
         DesktopGeometry landscape=DesktopGeometry.resolve(6240,3510,2270,750,desktop);
         check(landscape.height<3510&&Math.round(landscape.height*landscape.scale)==750);
         check(DesktopGeometry.resolve(6240,3510,0,0,desktop).height==3510);
+        check(DesktopGeometry.sameViewport(1366.15,2182.46,1366,2182));
+        check(!DesktopGeometry.sameViewport(1366.15,2182.46,1366.15,693.85));
+        check(!DesktopGeometry.sameViewport(1366,2182,1024,2182));
+        check(!DesktopGeometry.sameViewport(1366,2182,1366,Double.NaN));
         float ratio=DesktopGeometry.pixelsPerCss(4440,7130,1366.1538,696.923);
         check(Math.round(40*ratio)==130 && Math.round(680*ratio)==2210);
         check(Math.round(DesktopGeometry.pixelsPerCss(4440,7130,1366.1538,2193.846)*680)==2210);

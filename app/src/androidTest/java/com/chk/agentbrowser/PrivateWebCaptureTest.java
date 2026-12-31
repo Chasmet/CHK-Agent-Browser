@@ -34,11 +34,25 @@ public final class PrivateWebCaptureTest {
             WebFixture.load(ins,web.get(),"https://private-capture.test/", "<html><head><meta name='viewport' content='width=device-width,initial-scale=1'></head><body style='margin:0;background:#ff0000'><div style='position:fixed;top:50%;height:50%;width:100%;background:#0000ff'></div><input id='keep' value='session-preserved' style='display:none'></body></html>","!!document.querySelector('#keep')");
             AtomicReference<JSONObject> observed=new AtomicReference<>();CountDownLatch dom=new CountDownLatch(1);AtomicReference<String> error=new AtomicReference<>();
             ins.runOnMainSync(()->AgentVision.observeWeb(app,web.get(),new AgentVision.Observation(){public void ready(JSONObject info){observed.set(info);dom.countDown();}public void failed(String e){error.set(e);dom.countDown();}}));assertTrue(dom.await(6,TimeUnit.SECONDS));assertNotNull(error.get(),observed.get());
+            double initialCssHeight=observed.get().getDouble("css_height");
+            double initialCssWidth=observed.get().getDouble("css_width");
             if(staleObservation)observed.get().put("revision","deliberately-stale-revision");
             CountDownLatch done=new CountDownLatch(1);AtomicReference<Bitmap> pixels=new AtomicReference<>();
             ins.runOnMainSync(()->PrivateWebCapture.capture(app,web.get(),observed.get(),(ok,text)->{},new PrivateWebCapture.Result(){public void ready(Bitmap bitmap){pixels.set(bitmap);done.countDown();}public void unavailable(String reason){error.set(reason);done.countDown();}}));
             assertTrue(done.await(10,TimeUnit.SECONDS));assertNotNull(error.get(),pixels.get());
             if(staleObservation)assertNotEquals("deliberately-stale-revision",observed.get().getString("revision"));
+            assertEquals(initialCssHeight,observed.get().getDouble("css_height"),1.0);
+            assertEquals(initialCssWidth,observed.get().getDouble("css_width"),1.0);
+            CountDownLatch after=new CountDownLatch(1);
+            AtomicReference<JSONObject> actual=new AtomicReference<>();
+            ins.runOnMainSync(()->AgentVision.observeWeb(app,web.get(),new AgentVision.Observation(){
+                public void ready(JSONObject info){actual.set(info);after.countDown();}
+                public void failed(String e){error.set(e);after.countDown();}
+            }));
+            assertTrue(after.await(6,TimeUnit.SECONDS));
+            assertNotNull(error.get(),actual.get());
+            assertEquals(initialCssHeight,actual.get().getDouble("css_height"),1.0);
+            assertEquals(initialCssWidth,actual.get().getDouble("css_width"),1.0);
             Bitmap bitmap=pixels.get();
             assertEquals(observed.get().getInt("image_width"),bitmap.getWidth());
             assertEquals(observed.get().getInt("image_height"),bitmap.getHeight());

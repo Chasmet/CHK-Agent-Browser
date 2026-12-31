@@ -33,6 +33,22 @@ final class PrivateWebCapture {
             retained(web,info,result);
             return;
         }
+        // An oversized PC tab can acquire a phone-sized visual viewport when
+        // attached to a Presentation. Prefer drawing it where it already lives.
+        if(web.getWidth()>app.getResources().getDisplayMetrics().widthPixels
+                &&info.optDouble("css_height",0)>0){
+            retained(web,info,new Result(){
+                public void ready(Bitmap image){result.ready(image);}
+                public void unavailable(String why){
+                    if(!owner.isActive()||!BrowserWebState.alive(web)||web.getParent()!=null
+                            ||web.isAttachedToWindow()||protectedWindow(web)){
+                        result.unavailable(why);return;
+                    }
+                    new Session(app,web,info,owner,result).start();
+                }
+            });
+            return;
+        }
         new Session(app,web,info,owner,result).start();
     }
 
@@ -119,6 +135,8 @@ final class PrivateWebCapture {
                 display=manager.createVirtualDisplay("CHK private tab capture",surfaceWidth,surfaceHeight,app.getResources().getDisplayMetrics().densityDpi,reader.getSurface(),DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY|DisplayManager.VIRTUAL_DISPLAY_FLAG_PRESENTATION);
                 if(display==null)throw new Exception("Affichage privé indisponible.");
                 presentation=new Presentation(app,display.getDisplay(),android.R.style.Theme_Material_Light_NoActionBar);
+                presentation.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING
+                        |WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
                 presentation.getWindow().addFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE|WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE|WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED);
                 presentation.getWindow().setFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN,WindowManager.LayoutParams.FLAG_FULLSCREEN);
                 // Only a detached tab can enter this private window. Apply the
@@ -173,6 +191,15 @@ final class PrivateWebCapture {
                         public void ready(JSONObject current){
                             if(ended){bitmap.recycle();return;}
                             if(!valid()){bitmap.recycle();fail("Onglet ou dimensions remplacés pendant la capture privée.");return;}
+                            // Do not let a revision refresh bless pixels from a cropped viewport.
+                            if(info.has("css_height")&&!DesktopGeometry.sameViewport(
+                                    info.optDouble("css_width"),info.optDouble("css_height"),
+                                    current.optDouble("css_width"),current.optDouble("css_height"))){
+                                bitmap.recycle();
+                                if(attempt<4)WorkspaceCommands.UI.postDelayed(()->copy(attempt+1),120L);
+                                else fail("Dimensions de la page modifiées pendant la capture. Image écartée.");
+                                return;
+                            }
                             if(!info.optString("revision").equals(current.optString("revision"))){
                                 bitmap.recycle();
                                 if(revisionRetries++>=2){fail("La page change encore pendant la capture privée. Réessayer lorsque son contenu est stable.");return;}

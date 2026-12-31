@@ -18,6 +18,10 @@ final class DesktopGeometry {
         if(reusable&&previous.height==height&&previous.scale==scale)return previous;
         return new DesktopGeometry(width,height,scale);
     }
+    // Allow subpixel rounding, never a keyboard-sized crop or a zoom change.
+    static boolean sameViewport(double w,double h,double nextW,double nextH){
+        return w>0&&h>0&&nextW>0&&nextH>0&&Math.abs(w-nextW)<1&&Math.abs(h-nextH)<1;
+    }
     static float pixelsPerCss(int width,int height,double cssWidth,double cssHeight){
         // A keyboard or an inset can shorten the visual viewport without resizing
         // the WebView. Stretching it to the full height displaces every touch.
