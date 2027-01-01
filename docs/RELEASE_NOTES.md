@@ -4,6 +4,7 @@
 - Navigation mobile et ordinateur. CHK prépare les dimensions avant le chargement, mesure la largeur CSS et peut relire l’état de la page si le moteur tarde à répondre. Aucune répétition automatique du clic ou de la saisie.
 - Saisie dans les éditeurs enrichis. Meilleure prise en compte des paragraphes, des lignes vides, du curseur et des réponses différées.
 - Connecteur 1. Ajout du catalogue des commandes Android et de mesures locales du relais. Les gestes distinguent le changement d’interface et la réussite d’une action.
+- Tâches MCP. Liste paginée et pause persistante après l’étape en cours. Une écriture au résultat incertain reste bloquée tant que son effet n’est pas vérifié.
 - Notes et Fichiers. Conservation des propriétés omises lors d’une modification partielle, recherche des références locales et création de ZIP à partir de plusieurs chemins sans écrasement.
 - Cut. Corbeille rétablie, protection du planning, découpe par intervalles et reprise des lots vérifiables. Un rappel local ne confirme aucune publication.
 - Studio. Contrôle du poids UTF-8 avant sauvegarde. Un export direct interrompu peut être relancé depuis le début si le projet, les médias et le journal correspondent et que la destination est libre.

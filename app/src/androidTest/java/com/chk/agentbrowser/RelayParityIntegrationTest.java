@@ -1,6 +1,10 @@
 package com.chk.agentbrowser;
 
 import androidx.test.ext.junit.runners.AndroidJUnit4;
+import androidx.test.platform.app.InstrumentationRegistry;
+import android.content.Context;
+import android.content.ContextWrapper;
+import java.io.File;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import org.junit.Test;
@@ -11,6 +15,49 @@ import java.util.HashSet;
 
 @RunWith(AndroidJUnit4.class)
 public final class RelayParityIntegrationTest {
+    @Test public void taskListAndPauseRespectCheckpoints()throws Exception{
+        Context app=InstrumentationRegistry.getInstrumentation().getTargetContext();
+        File root=new File(app.getCacheDir(),"tasks-test-"+java.util.UUID.randomUUID());
+        Context sandbox=new ContextWrapper(app){@Override public File getFilesDir(){return root;}};
+        File folder=new File(root,"agent_desktop/tasks");
+        try{
+            JSONObject list=new JSONObject().put("operation","list");
+            assertEquals(0,AgentTasks.command(sandbox,list).getInt("total"));
+            JSONArray steps=new JSONArray().put(new JSONObject().put("id","first").put("state","done")
+                .put("result","private-result")).put(new JSONObject().put("id","write").put("state","effect_running")
+                .put("action","files_write_text").put("args",new JSONObject().put("text","private-argument")));
+            JSONObject task=new JSONObject().put("state","running").put("steps",steps).put("auto_resume",true);
+            for(int i=0;i<21;i++){
+                String id="test-"+i;
+                AgentFiles.save(AgentFiles.journal(sandbox,"tasks",id),task.put("id",id));
+            }
+            AgentFiles.save(AgentFiles.journal(sandbox,"tasks","hidden"),task.put("id","hidden").put("transport","local3"));
+            AgentFiles.save(AgentFiles.journal(sandbox,"tasks","bad"),new JSONObject());
+            JSONObject page=AgentTasks.command(sandbox,list);
+            assertEquals(21,page.getInt("total"));assertEquals(1,page.getInt("unreadable"));
+            assertEquals(20,page.getJSONArray("tasks").length());assertEquals(20,page.getInt("next_offset"));
+            assertEquals(1,page.getJSONArray("tasks").getJSONObject(0).getInt("completed"));
+            assertFalse(page.toString().contains("hidden"));assertFalse(page.toString().contains("private-"));
+            JSONObject last=AgentTasks.command(sandbox,new JSONObject().put("operation","status").put("id","all").put("offset",20));
+            assertEquals(1,last.getJSONArray("tasks").length());assertEquals(-1,last.getInt("next_offset"));
+            File journal=AgentFiles.journal(sandbox,"tasks","test-0");
+            assertEquals("running",AgentFiles.read(journal).getString("state"));
+            JSONObject pause=new JSONObject().put("operation","pause").put("id","test-0");
+            JSONObject paused=AgentTasks.command(sandbox,pause);
+            assertEquals("paused",paused.getString("state"));assertFalse(paused.getBoolean("pause_pending"));
+            assertTrue(AgentFiles.read(journal).getBoolean("user_paused"));
+            assertEquals("done",paused.getJSONArray("steps").getJSONObject(0).getString("state"));
+            assertEquals("uncertain",paused.getJSONArray("steps").getJSONObject(1).getString("state"));
+            assertFalse(AgentTasks.recoverState(AgentFiles.read(journal)));
+            AgentTasks.command(sandbox,pause.put("operation","cancel"));
+            assertEquals("cancelled",AgentTasks.command(sandbox,pause.put("operation","pause")).getString("state"));
+        }finally{
+            File[] files=folder.listFiles();
+            if(files!=null)for(File file:files)file.delete();
+            folder.delete();folder.getParentFile().delete();root.delete();
+        }
+    }
+
     @Test public void relayCatalogAndDispatchAgree()throws Exception{
         JSONObject catalog=WorkspaceCapabilities.catalog(new JSONObject());
         JSONArray names=catalog.getJSONArray("action_names");

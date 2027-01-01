@@ -53,7 +53,7 @@ final class WorkspaceRelayFiles {
             }
             File[] children=file.listFiles();
             if(children==null)throw new IOException("Dossier illisible.");
-            Arrays.sort(children,Comparator.comparing(File::getName));
+            Arrays.sort(children,(left,right)->left.getName().compareTo(right.getName()));
             for(File child:children){
                 // Never export internal files or the Cut trash with a visible folder.
                 if(child.getName().startsWith(".")){skippedHidden++;continue;}
