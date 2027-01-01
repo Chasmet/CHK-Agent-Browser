@@ -314,7 +314,7 @@ public final class WorkspacePanel {
         LinearLayout heading=new LinearLayout(a);
         heading.setGravity(android.view.Gravity.CENTER_VERTICAL);
         heading.setPadding(MobileUi.dp(a,12),0,MobileUi.dp(a,8),0);
-        selectionToolbar.addView(heading,new LinearLayout.LayoutParams(-1,MobileUi.dp(a,38)));
+        selectionToolbar.addView(heading,new LinearLayout.LayoutParams(-1,-2));
         TextView count=label(selected.size()+" sélectionné(s)",15);
         count.setTag("workspace_selected_count");
         heading.addView(count,new LinearLayout.LayoutParams(0,-2,1));
@@ -343,8 +343,9 @@ public final class WorkspacePanel {
     private void addSelectionAction(LinearLayout row,TextView button){
         button.setTextSize(14);
         button.setMinHeight(MobileUi.dp(a,48));
+        button.setMinWidth(MobileUi.dp(a,48));
         button.setPadding(MobileUi.dp(a,3),MobileUi.dp(a,5),MobileUi.dp(a,3),MobileUi.dp(a,5));
-        LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-2,1);
+        LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(MobileUi.dp(a,48),-2,1);
         lp.setMargins(MobileUi.dp(a,2),MobileUi.dp(a,1),MobileUi.dp(a,2),MobileUi.dp(a,1));
         row.addView(button,lp);
     }
