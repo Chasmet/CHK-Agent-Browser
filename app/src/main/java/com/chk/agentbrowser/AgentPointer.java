@@ -59,8 +59,51 @@ final class AgentPointer {
             if(duration<40||duration>5000||gesture.equals("long_press")&&duration<ViewConfiguration.getLongPressTimeout()+50
                 ||(gesture.equals("tap")||gesture.equals("double_tap"))&&duration>=ViewConfiguration.getLongPressTimeout())
                 throw new Exception("Durée tactile invalide.");
-            new Gesture(root,web,p,cb,gesture,x,y,endX,endY,duration,controlAfterObservation).start();
+            Gesture nativeGesture=new Gesture(root,web,p,cb,gesture,x,y,endX,endY,duration,controlAfterObservation);
+            if(root instanceof WebView&&gesture.equals("tap")&&!AgentVision.visibleWindow(root)){
+                backgroundTap(app,web,p,cb,x,y,nativeGesture);return;
+            }
+            nativeGesture.start();
         }catch(Exception e){cb.finish(false,e.getMessage()==null?"Geste impossible.":e.getMessage());}
+    }
+    /** Prefer a single DOM action for a plainly identified background web button.
+     * Canvas, drag, native dialogs and foreground touches keep the Android route. */
+    private static void backgroundTap(Context app,WebView web,JSONObject p,AgentClient.ResultCallback cb,float x,float y,Gesture nativeGesture){
+        AgentVision.observeWeb(app,web,new AgentVision.Observation(){
+            public void failed(String reason){if(cb.isActive())cb.finish(false,reason);}
+            public void ready(JSONObject info){
+                if(!cb.isActive())return;
+                try{
+                    AgentVision.guard(web,p);
+                    if(AgentVision.visibleWindow(web)){nativeGesture.start();return;}
+                    org.json.JSONArray controls=info.getJSONArray("controls");JSONObject target=null;double area=Double.MAX_VALUE;
+                    for(int i=0;i<controls.length();i++){
+                        JSONObject c=controls.getJSONObject(i),b=c.optJSONObject("bounds");
+                        String role=c.optString("role");if(b==null||!c.optBoolean("enabled")||c.optBoolean("obstructed")||
+                            !java.util.Arrays.asList("button","a","link","menuitem","tab","radio","checkbox","option").contains(role))continue;
+                        double left=b.optDouble("x"),top=b.optDouble("y"),w=b.optDouble("width"),h=b.optDouble("height");
+                        if(w>0&&h>0&&x>=left&&x<left+w&&y>=top&&y<top+h&&w*h<area){target=c;area=w*h;}
+                    }
+                    if(target==null){nativeGesture.start();return;}
+                    double scale=info.getDouble("css_to_view_scale");
+                    String script=BrowserScripts.backgroundTap(x/scale,y/scale,info.getDouble("css_width"),info.getDouble("css_height"),
+                        info.optDouble("viewport_x"),info.optDouble("viewport_y"),JSONObject.quote(target.getString("role")),JSONObject.quote(target.optString("label")));
+                    web.evaluateJavascript(script,raw->{
+                        if(!cb.isActive())return;
+                        try{
+                            JSONObject out=new JSONObject(new org.json.JSONArray("["+raw+"]").getString(0));
+                            out.put("gesture_sent",false).put("touch_accepted",false).put("outcome_confirmed",false)
+                                .put("window_visible_at_dispatch",false).put("retry_command",false);
+                            if(!out.optBoolean("ok")){cb.finish(false,out.toString());return;}
+                            WorkspaceCommands.UI.postDelayed(()->AgentVision.observeWeb(app,web,new AgentVision.Observation(){
+                                public void ready(JSONObject after){try{if(cb.isActive()){describeChange(out,p,after);cb.finish(true,out.toString());}}catch(Exception e){if(cb.isActive())cb.finish(false,e.getMessage());}}
+                                public void failed(String reason){try{if(cb.isActive()){out.put("observation_error",reason).put("screen_changed",JSONObject.NULL);cb.finish(true,out.toString());}}catch(Exception e){if(cb.isActive())cb.finish(false,e.getMessage());}}
+                            }),160L);
+                        }catch(Exception e){cb.finish(false,"Résultat du clic HTML incertain : observer sans répéter.");}
+                    });
+                }catch(Exception e){cb.finish(false,e.getMessage());}
+            }
+        });
     }
     static boolean imageSpace(String space)throws Exception{
         if("image".equals(space)||"image_pixels".equals(space))return true;
@@ -150,7 +193,7 @@ final class AgentPointer {
         void report(JSONObject out,JSONObject info,String error){
             if(!cb.isActive())return;
             try{
-                if(info!=null)describeChange(out,p,info);
+                if(info!=null){describeChange(out,p,info);if(root instanceof WebView&&!info.optBoolean("window_visible")&&!out.optBoolean("screen_changed"))out.put("warning","Geste natif sans changement observable dans une fenêtre web masquée.");}
                 else out.put("observation_error",error).put("screen_changed",JSONObject.NULL);
                 cb.finish(true,out.put("retry_command",false).toString());
             }catch(Exception e){cb.finish(false,e.getMessage());}

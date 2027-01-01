@@ -55,6 +55,8 @@ public final class ScriptChecks {
         }
         java.nio.file.Files.write(root.resolve("click-state.js"),
             BrowserScripts.clickState("\"#submit\"").getBytes("UTF-8"));
+        java.nio.file.Files.write(root.resolve("background-tap.js"),
+            BrowserScripts.backgroundTap(55,55,1000,1000,0,0,"\"button\"","\"Envoyer\"").getBytes("UTF-8"));
         java.nio.file.Files.write(root.resolve("semantic-click.js"),
             BrowserScripts.click("\"label:Envoyer\"").getBytes("UTF-8"));
         java.nio.file.Files.write(root.resolve("rich-lyrics-type.js"),

@@ -1,3 +1,13 @@
+# Navigateur — calendriers et interactions web en arrière-plan
+
+- L’inspecteur ne signale plus comme utilisable un descendant d’une fenêtre totalement transparente. Le refus de clic précise la cause (opacité, visibilité, dimensions, dialogue hors contexte).
+- En arrière-plan, CHK peut terminer une courte animation d’ouverture déjà déclenchée par le site, limitée aux effets visuels et suivie d’une vérification réelle du contrôle. Une fenêtre cachée volontairement, un bouton désactivé ou recouvert restent interdits. Les menus externes sont suivis uniquement via leurs liens ARIA explicites.
+- Un appui simple sur un contrôle HTML identifié utilise un clic DOM unique lorsque la WebView est masquée. Les gestes natifs, canvas, champs de fichiers et validations de formulaire gardent leurs propres voies ; aucun rejeu après un résultat incertain. Le résultat indique le mode utilisé et non une publication prétendument confirmée.
+- Diagnostic du rattachement, du focus de fenêtre et du callback de sélection de fichiers, sans journaliser de contenu privé. Le relais Render, son worker et sa surveillance, les comptes, Notes, Fichiers, Cut, Studio et les données ne changent pas.
+- Tests de régression : ancêtre opaque/transparent, ouverture courte, fermeture/animation inactive, bouton recouvert ou désactivé, coordonnées et cible périmées, mode fenêtre visible et validation de formulaire.
+
+---
+
 # Connecteur Render : continuité en arrière-plan
 
 - Communication MCP sur un worker série indépendant du navigateur et du thread d’interface. Les commandes restent exécutées par leurs gestionnaires habituels, avec contrôle du reçu avant l’action suivante.

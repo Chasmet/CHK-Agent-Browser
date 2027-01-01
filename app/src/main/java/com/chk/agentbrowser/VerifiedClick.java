@@ -242,17 +242,19 @@ public final class VerifiedClick {
                     }else{
                         boolean moving="MOVING".equals(state),covered="COVERED".equals(state);
                         boolean missing="MISSING".equals(state),disabled="DISABLED".equals(state);
-                        if(!moving&&!covered&&!missing&&!disabled&&!"HIDDEN".equals(state)){
+                        boolean hidden="HIDDEN".equals(state)||state.startsWith("HIDDEN:");
+                        if(!moving&&!covered&&!missing&&!disabled&&!hidden){
                             callback.finish(false,"État avant le clic non vérifiable : "+state);return;
                         }
                         pinned|=moving||covered;
                         long limit=waitEnabled?timeout:Math.min(timeout,850L);
                         long delay=moving?64L:120L;
-                        if(SystemClock.elapsedRealtime()-start+delay<limit&&(waitEnabled||moving||covered||missing||"HIDDEN".equals(state))){
+                        if(SystemClock.elapsedRealtime()-start+delay<limit&&(waitEnabled||moving||covered||missing||hidden)){
                             handler.postDelayed(this,delay);
                         }else{
                             String reason=missing?"Élément introuvable":disabled?"Élément désactivé":
-                                moving?"Position instable":"Élément masqué ou recouvert";
+                                moving?"Position instable":hidden&&state.startsWith("HIDDEN:")
+                                ?"Élément masqué : "+state.substring(7):"Élément masqué ou recouvert";
                             callback.finish(false,result("not_ready",false,false,reason+". Aucun clic envoyé."));
                         }
                     }

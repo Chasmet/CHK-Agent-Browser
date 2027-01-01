@@ -29,7 +29,7 @@ public final class BrowserScripts {
             +"while(n&&n.nodeType===1&&parts.length<9){if(n.id&&typeof CSS!=='undefined'&&CSS.escape){var anchor='#'+CSS.escape(n.id);if(unique(anchor)){parts.unshift(anchor);var found=parts.join('>');return deepFind(found)===el?found:'';}}"
             +"var idx=1,sib=n.previousElementSibling;while(sib){if(sib.tagName===n.tagName)idx++;sib=sib.previousElementSibling;}parts.unshift(n.tagName.toLowerCase()+':nth-of-type('+idx+')');n=n.parentElement;}"
             +"var sel=parts.join('>');return deepFind(sel)===el?sel:'';}"
-            +"function activeScope(){if(activeScope.checked)return activeScope.cached;activeScope.checked=true;var selected=null;roots().forEach(function(root){var list=[];try{list=Array.from(root.querySelectorAll('[role=dialog],[aria-modal=true],dialog[open]'));}catch(e){}list.forEach(function(e){try{var r=e.getBoundingClientRect(),w=e.ownerDocument.defaultView,st=w.getComputedStyle(e);if(r.width>0&&r.height>0&&r.right>0&&r.bottom>0&&r.left<w.innerWidth&&r.top<w.innerHeight&&st.display!=='none'&&st.visibility!=='hidden'&&e.getAttribute('aria-hidden')!=='true'&&!(e.closest&&e.closest('[inert]'))){if(!selected||!e.contains(selected))selected=e;}}catch(ignore){}});});activeScope.cached=selected;return selected;}function scopeRank(e){var scope=activeScope();return scope&&inScope(e)?1000:0;}function observationText(limit){var scope=activeScope();return String((scope||document.body||{}).innerText||'').slice(0,limit);}function controlRank(e){var tag=(e.tagName||'').toLowerCase();return scopeRank(e)+(tag==='input'||tag==='textarea'||tag==='select'||e.isContentEditable?100:0);}function inScope(e){var scope=activeScope();if(!scope)return true;for(var node=e;node;){if(scope.contains(node))return true;var root=node.getRootNode?node.getRootNode():null;node=root&&root.host;}return false;} ";
+            +"function activeScope(){if(activeScope.checked)return activeScope.cached;activeScope.checked=true;var selected=null;roots().forEach(function(root){var list=[];try{list=Array.from(root.querySelectorAll('[role=dialog],[aria-modal=true],dialog[open]'));}catch(e){}list.forEach(function(e){try{var r=e.getBoundingClientRect(),w=e.ownerDocument.defaultView,st=w.getComputedStyle(e);if(r.width>0&&r.height>0&&r.right>0&&r.bottom>0&&r.left<w.innerWidth&&r.top<w.innerHeight&&st.display!=='none'&&st.visibility!=='hidden'&&e.getAttribute('aria-hidden')!=='true'&&!(e.closest&&e.closest('[inert]'))){if(!selected||!e.contains(selected))selected=e;}}catch(ignore){}});});activeScope.cached=selected;return selected;}function scopeRank(e){var scope=activeScope();return scope&&inScope(e)?1000:0;}function observationText(limit){var scope=activeScope();return String((scope||document.body||{}).innerText||'').slice(0,limit);}function controlRank(e){var tag=(e.tagName||'').toLowerCase();return scopeRank(e)+(tag==='input'||tag==='textarea'||tag==='select'||e.isContentEditable?100:0);}function inScope(e){var scope=activeScope();if(!scope)return true;for(var node=e;node;){if(scope.contains(node))return true;var root=node.getRootNode?node.getRootNode():null;node=root&&root.host;}try{if(!scope.querySelectorAll||typeof CSS==='undefined'||!CSS.escape)return false;var doc=scope.getRootNode(),links=Array.from(scope.querySelectorAll('[aria-controls],[aria-owns]')).slice(0,64);for(var trigger of links){if(trigger.getAttribute('aria-expanded')==='false'||trigger.closest('[aria-hidden=true],[inert]'))continue;var ids=((trigger.getAttribute('aria-controls')||'')+' '+(trigger.getAttribute('aria-owns')||'')).trim().split(/\\s+/).slice(0,8);for(var id of ids){if(!id||id.length>240)continue;var matches=doc.querySelectorAll('#'+CSS.escape(id));if(matches.length!==1)continue;var menu=matches[0];if(menu===scope||menu.contains(scope)||menu.closest('[aria-hidden=true],[inert]'))continue;if((menu.matches('[role=listbox],[role=menu],[role=grid],[role=tree]')||(trigger.getAttribute('aria-expanded')==='true'&&menu.querySelector('[role=option],[role=menuitem],[role=gridcell]')))&&menu.contains(e))return true;}}}catch(ignore){}return false;} ";
     }
 
     static String finderForUpload(){return finder();}
@@ -37,14 +37,16 @@ public final class BrowserScripts {
     private static String highlight(){return "function mark(el){try{if(document.hidden||document.visibilityState!=='visible')return;var r=el.getBoundingClientRect(),dot=document.createElement('div');dot.setAttribute('data-chk-pointer','true');dot.style.cssText='position:fixed;pointer-events:none!important;z-index:2147483647;border:3px solid #21d4c6;border-radius:50%;width:34px;height:34px;box-shadow:0 0 0 7px #21d4c633;';dot.style.left=(Math.max(20,Math.min(innerWidth-20,r.left+r.width/2))-17)+'px';dot.style.top=(Math.max(20,Math.min(innerHeight-20,r.top+r.height/2))-17)+'px';document.documentElement.appendChild(dot);setTimeout(function(){dot.remove();},900);}catch(ignore){}}";}
 
     private static String hitTesting(){
-        return "function shown(el){"
-            +"if(!el||el.isConnected===false)return false;"
-            +"if(!el.getBoundingClientRect)return true;"
+        return "function hiddenReason(el){"
+            +"if(!el||el.isConnected===false)return 'detached';"
+            +"if(!el.getBoundingClientRect)return '';"
             +"var r=el.getBoundingClientRect(),w=el.ownerDocument.defaultView;"
-            +"if(r.width<=0||r.height<=0)return false;"
-            +"for(var p=el;p&&p.nodeType===1;p=p.parentElement){"
-            +"var s=w.getComputedStyle(p);if(s.visibility==='hidden'||s.visibility==='collapse'||s.display==='none'||s.opacity==='0')return false;}"
-            +"return true;}"
+            +"if(r.width<=0||r.height<=0)return 'empty_bounds';"
+            +"for(var p=el;p&&p.nodeType===1;p=p.parentElement||(p.getRootNode&&p.getRootNode().host)){"
+            +"var s=w.getComputedStyle(p),where=p===el?'target_':'ancestor_';"
+            +"if(s.visibility==='hidden'||s.visibility==='collapse')return where+'visibility';"
+            +"if(s.display==='none')return where+'display_none';if(s.opacity==='0')return where+'opacity_zero';}"
+            +"return '';}function shown(el){return hiddenReason(el)==='';}"
             +"function unobstructed(el,x,y){"
             +"var doc=el.ownerDocument;if(!doc||!doc.elementFromPoint)return true;"
             +"for(;;){"
@@ -79,7 +81,21 @@ public final class BrowserScripts {
             +"function disabled(el){return el.disabled||(el.matches&&el.matches(':disabled'))"
             +"||el.getAttribute('aria-disabled')==='true'||el.getAttribute('aria-busy')==='true'"
             +"||(el.closest&&el.closest('[inert],[aria-disabled=true],[aria-hidden=true]'));}"
-            +"function reveal(el){if(!el.scrollIntoView||!shown(el)||accessible(el,false))return;"
+            // Hidden WebViews can suspend a finite opening transition at opacity=0.
+            // Only settle a site-declared opening animation of the inspected control's
+            // modal/menu ancestor. Never modify styles, remove overlays, or reveal an
+            // intentionally hidden element. Recheck the real DOM before dispatch.
+            +"function settleOpening(el){try{var d=el.ownerDocument;if(!d||!d.hidden||!el.closest||disabled(el)||!inScope(el))return 0;"
+            +"if(!el.closest('[role=dialog],[aria-modal=true],dialog[open],[role=listbox],[role=menu],[role=grid]'))return 0;"
+            +"if(!/opacity_zero$/.test(hiddenReason(el)))return 0;var w=d.defaultView,finished=0;"
+            +"for(var p=el,depth=0;p&&p!==d.body&&p!==d.documentElement&&depth++<12;p=p.parentElement||(p.getRootNode&&p.getRootNode().host)){"
+            +"if(w.getComputedStyle(p).opacity!=='0'||typeof p.getAnimations!=='function')continue;"
+            +"for(var a of p.getAnimations()){if(finished>=4)break;var e=a.effect;if(!e||e.target!==p||typeof e.getKeyframes!=='function'||typeof e.getTiming!=='function'||typeof a.finish!=='function')continue;"
+            +"var t=e.getTiming(),k=e.getKeyframes();if(a.playState!=='running'||!(a.playbackRate>0)||t.direction!=='normal'||t.iterations!==1||typeof t.duration!=='number'||!(t.duration>0&&t.duration<=2000)||Math.abs(t.delay||0)>2000||k.length<2)continue;"
+            +"if(Number(k[0].opacity)!==0||k[k.length-1].opacity==null||!(Number(k[k.length-1].opacity)>0))continue;"
+            +"if(k.some(function(f){return Object.keys(f).some(function(key){return !['opacity','transform','translate','scale','rotate','offset','computedOffset','easing','composite'].includes(key);});}))continue;"
+            +"a.finish();finished++;}}return finished;}catch(ignore){return 0;}}"
+            +"function reveal(el){settleOpening(el);if(!el.scrollIntoView||!shown(el)||accessible(el,false))return;"
             +"el.scrollIntoView({block:'center',inline:'nearest',behavior:'instant'});}"
             +"function identity(el){return JSON.stringify([el.tagName,el.type,el.getAttribute('role'),"
             +"el.getAttribute('aria-label'),el.getAttribute('title'),el.href,el.formAction,"
@@ -100,7 +116,9 @@ public final class BrowserScripts {
             +"if(!el)return "+(pinned?"'STALE'":"'MISSING'")+";"
             +"var prior=el[key];"
             +(pinned?"if(!prior||prior.token!==token||prior.identity!==identity(el))return 'STALE';":"")
-            +"if(disabled(el))return 'DISABLED';if(!inScope(el)||!shown(el))return 'HIDDEN';"
+            +"if(disabled(el))return 'DISABLED';if(!inScope(el))return 'HIDDEN:outside_active_dialog';"
+            +(pinned?"":"settleOpening(el);")
+            +"var hidden=hiddenReason(el);if(hidden)return 'HIDDEN:'+hidden;"
             +(pinned?"":"prior={token:token,identity:identity(el)};Object.defineProperty(el,key,{value:prior,configurable:true});reveal(el);")
             +"if(el.isConnected===false||identity(el)!==prior.identity)return 'STALE';"
             +"if(!accessible(el,false)){prior.box=null;return 'COVERED';}"
@@ -287,11 +305,32 @@ public final class BrowserScripts {
             +(proof==null?"":"var state=("+proof+");if(state==='DONE')return 'Déjà satisfait';if(state!=='WAIT')return 'Condition illisible';")
             +"var el=deepFind("+selectorLiteral+");if(!el)return 'Élément introuvable';"
             +"if(disabled(el))return 'Élément désactivé';"
-            +guard+check+"if(!accessible(el,false))return 'Élément masqué ou recouvert';"
+            +guard+check+"if(!accessible(el,false)){var reason=hiddenReason(el);return 'Élément masqué ou recouvert'+(reason?' : '+reason:'');}"
             +"if(deepFind("+selectorLiteral+")!==el||disabled(el))return 'Cible déplacée ou remplacée';"
             +guard+"mark(el);el.click();return 'Clic effectué';"
             +"}catch(e){return 'Erreur : '+e.message;}})()";
     }
+    /** A background pointer tap on one live semantic control. Uses the same
+     * visibility, modal and obstruction rules as a selector click. Never tries
+     * a second dispatch, simulates a trusted event, or activates a file picker. */
+    public static String backgroundTap(double x,double y,double width,double height,double offsetX,double offsetY,String role,String label){
+        return "(function(){try{"+clickChecks()+"var v=window.visualViewport,w=v&&v.width>0?v.width:innerWidth,h=v&&v.height>0?v.height:innerHeight,"
+            +"ox=v&&v.width>0?v.offsetLeft||0:0,oy=v&&v.height>0?v.offsetTop||0:0;"
+            +"function stop(s){return JSON.stringify({ok:false,action_sent:false,reason:s});}"
+            +"if(!document.hidden)return stop('window_became_visible');"
+            +"if(Math.abs(w-"+width+")>1||Math.abs(h-"+height+")>1||Math.abs(ox-"+offsetX+")>1||Math.abs(oy-"+offsetY+")>1)return stop('viewport_changed');"
+            +"var cx="+x+"+ox,cy="+y+"+oy;if(cx<ox||cy<oy||cx>=ox+w||cy>=oy+h)return stop('outside_viewport');"
+            +"var hit=document.elementFromPoint(cx,cy);if(!hit)return stop('no_hit');"
+            +"for(var n=0;hit.shadowRoot&&hit.shadowRoot.elementFromPoint&&n<12;n++){var next=hit.shadowRoot.elementFromPoint(cx,cy);if(!next||next===hit)break;hit=next;}"
+            +"var el=hit.closest('button,a[href],input[type=button],input[type=radio],input[type=checkbox],[role=button],[role=link],[role=menuitem],[role=tab],[role=radio],[role=checkbox],[role=option]');"
+            +"if(!el||!el.click||el.matches('input[type=file]')||el.form&&el.type==='submit')return stop('native_or_submit_control');"
+            +"var name=String(el.getAttribute('aria-label')||el.getAttribute('title')||el.getAttribute('placeholder')||el.innerText||'').replace(/\\s+/g,' ').trim().slice(0,160);"
+            +"if((el.getAttribute('role')||el.tagName.toLowerCase())!=="+role+"||name!=="+label+")return stop('target_changed');"
+            +"if(disabled(el)||!inScope(el)||!shown(el)||!unobstructed(el,cx,cy))return stop('target_not_accessible');"
+            +"el.click();return JSON.stringify({ok:true,action_sent:true,method:'background_dom_tap'});"
+            +"}catch(e){return JSON.stringify({ok:false,action_sent:null,reason:'dom_tap_error'});}})()";
+    }
+
     /** Inspects a live button without clicking it; disabled is not a failure. */
     public static String clickState(String selectorLiteral) {
         return "(function(){try{"+finder()+hitTesting()

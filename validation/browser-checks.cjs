@@ -364,3 +364,52 @@ assert.equal(statusExample().busy_indicators,1);
 assert.equal(statusExample().dom_blocked_suspected,false);
 assert.equal(statusExample({},0,true).dom_blocked_suspected,true);
 console.log('PASS: web overlays, product vs video, checkbox and menu readbacks');
+
+// A real background opening transition at opacity=0 is distinct from an
+// intentionally invisible ancestor. Only the finite opening effect may settle.
+function backgroundPicker({hidden=true,opacity='0',endOpacity='1',duration=160,playState='running',animation=true,covered=false,disabled=false,extraKeyframe=false}={}){
+  let finishes=0, clicks=0, parentOpacity=opacity;
+  const rect={left:40,top:40,right:140,bottom:90,width:100,height:50};
+  const modal={nodeType:1,parentElement:null,getBoundingClientRect:()=>rect,getAttribute:()=>null,
+    closest:()=>null,contains:x=>x===target||x===parent||x===modal,querySelectorAll:()=>[]};
+  const parent={nodeType:1,parentElement:modal,getAnimations:()=>animation?[effect]:[]};
+  const target={nodeType:1,parentElement:parent,tagName:'BUTTON',disabled,isConnected:true,
+    getAttribute:k=>k==='aria-label'?'Envoyer':null, getClientRects:()=>[rect],getBoundingClientRect:()=>rect,
+    getRootNode:()=>doc,closest:q=>q.includes('[role=dialog]')?modal:null,matches:()=>false,
+    contains:()=>false,scrollIntoView(){},click(){clicks++;}};
+  const effect={playState,playbackRate:1,effect:{target:parent,getTiming:()=>({duration,iterations:1,direction:'normal',delay:0}),
+    getKeyframes:()=>[{opacity:'0'},{opacity:endOpacity,...(extraKeyframe?{height:'400px'}:{})}]},finish(){finishes++;parentOpacity=endOpacity;}};
+  let doc={hidden,visibilityState:hidden?'hidden':'visible',body:{},documentElement:{},
+    querySelector:()=>null,querySelectorAll:q=>q==='*'?[target,parent,modal]:q.includes('[role=dialog]')?[modal]:[target],
+    elementFromPoint:()=>covered?{}:target};
+  doc.defaultView={innerWidth:1000,innerHeight:1000,frameElement:null,
+    getComputedStyle:e=>({visibility:'visible',display:'block',opacity:e===parent?parentOpacity:'1'})};
+  target.ownerDocument=doc;modal.ownerDocument=doc;
+  const result=vm.runInNewContext(semanticClick,{document:doc});
+  return {result,finishes,clicks};
+}
+assert.deepEqual(backgroundPicker(),{result:'Clic effectué',finishes:1,clicks:1});
+assert.deepEqual(backgroundPicker({opacity:'1'}),{result:'Clic effectué',finishes:0,clicks:1});
+for(const cfg of [{animation:false},{hidden:false},{endOpacity:'0'},{duration:10000},{playState:'paused'},{extraKeyframe:true},{disabled:true}]){
+  const state=backgroundPicker(cfg);assert.equal(state.finishes,0,JSON.stringify(cfg));assert.equal(state.clicks,0,JSON.stringify(cfg));
+}
+const coveredPicker=backgroundPicker({covered:true});assert.equal(coveredPicker.finishes,1);assert.equal(coveredPicker.clicks,0);
+console.log('PASS: background opening animation settles only when finite and permitted; hidden, disabled and covered controls stay blocked');
+
+// A coordinate tap in a concealed WebView resolves one accessible HTML control,
+// never falls back to another click or treats an unverified outcome as success.
+function backgroundPointer({hidden=true,name='Envoyer',covered=false,disabled=false,submit=false,changedViewport=false}={}){
+  let clicks=0;const r={left:40,top:40,right:140,bottom:90,width:100,height:50};
+  const view={innerWidth:1000,innerHeight:1000,frameElement:null,visualViewport:{width:changedViewport?980:1000,height:1000,offsetLeft:0,offsetTop:0},getComputedStyle:()=>({display:'block',visibility:'visible',opacity:'1'})};
+  const doc={hidden,visibilityState:hidden?'hidden':'visible',defaultView:view,querySelectorAll:()=>[],elementFromPoint:()=>covered?{closest:()=>null}:target};
+  const target={tagName:'BUTTON',nodeType:1,type:submit?'submit':'button',form:submit?{}:null,disabled,isConnected:true,parentElement:null,ownerDocument:doc,
+    getAttribute:k=>k==='aria-label'?name:null,getBoundingClientRect:()=>r,getRootNode:()=>doc,contains:()=>false,
+    matches:()=>false,closest:q=>q.startsWith('button,')?target:null,click(){clicks++;}};
+  const result=JSON.parse(vm.runInNewContext(fs.readFileSync(root+'/background-tap.js','utf8'),{document:doc,window:view,innerWidth:1000,innerHeight:1000}));
+  return {result,clicks};
+}
+assert.deepEqual(backgroundPointer(),{result:{ok:true,action_sent:true,method:'background_dom_tap'},clicks:1});
+for(const cfg of [{hidden:false},{name:'Autre'},{covered:true},{disabled:true},{submit:true},{changedViewport:true}]){
+  const state=backgroundPointer(cfg);assert.equal(state.result.action_sent,false,JSON.stringify(cfg));assert.equal(state.clicks,0,JSON.stringify(cfg));
+}
+console.log('PASS: background semantic tap once; stale, covered, disabled, submit and changed viewport rejected');

@@ -72,7 +72,7 @@ final class AgentVision {
         JSONObject out=new JSONObject().put("ok",true).put("context",context(root)).put("revision",digest(revision.toString())).put("target",root instanceof WebView?"web":"native")
             .put("width",root.getWidth()).put("height",root.getHeight()).put("image_width",Math.max(1,Math.round(root.getWidth()*scale))).put("image_height",Math.max(1,Math.round(root.getHeight()*scale)))
             .put("coordinate_space","view_pixels").put("controls",rows).put("controls_truncated",rows.length()==160).put("foreground",NativeKeyboard.foreground());
-        out.put("window_visible",visibleWindow(root)).put("image_coordinate_space","image_pixels");
+        out.put("window_visible",visibleWindow(root)).put("attached_to_window",root.isAttachedToWindow()).put("window_has_focus",root.hasWindowFocus()).put("view_shown",root.isShown()).put("image_coordinate_space","image_pixels");
         if(root instanceof WebView)out.put("url",((WebView)root).getUrl()).put("tab_id",BrowserTabIds.id((WebView)root));
         else out.put("activity",NativeKeyboard.activity().getClass().getSimpleName());
         return out;

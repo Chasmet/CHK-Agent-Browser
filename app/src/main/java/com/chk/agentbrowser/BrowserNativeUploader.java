@@ -118,6 +118,7 @@ public final class BrowserNativeUploader {
                 JSONObject target=new JSONObject(new JSONArray("["+raw+"]").getString(0));
                 if(!target.optBoolean("ok")) {
                     String problem=target.optString("error","Champ de fichier absent.");
+                    AgentLog.add(pending.context,"WEB_UPLOAD","Cible native fichier non disponible ; blocked="+target.optBoolean("blocked")+" ; fenêtre visible="+AgentVision.visibleWindow(web));
                     if(target.optBoolean("blocked")){
                         cb.finish(false,problem);return;
                     }
@@ -150,6 +151,7 @@ public final class BrowserNativeUploader {
                     if(ACTIVE.get(web)!=pending)return;
                     ACTIVE.remove(web);
                     if(!cb.isActive())return;
+                    AgentLog.add(pending.context,"WEB_UPLOAD","Sélecteur natif sans callback après 4500 ms ; fenêtre visible="+AgentVision.visibleWindow(web)+" ; attaché="+web.isAttachedToWindow()+" ; focus="+web.hasWindowFocus());
                     if(!pending.valid()){cb.finish(false,"Page remplacée pendant l'importation.");return;}
                     if(pending.totalBytes<=JS_FALLBACK_LIMIT)
                         BrowserJsUploader.upload(pending.context,web,selector,uris,cb);
@@ -170,6 +172,7 @@ public final class BrowserNativeUploader {
                                 WebChromeClient.FileChooserParams params) {
         Pending p=ACTIVE.remove(web);
         if(p==null)return false;
+        AgentLog.add(p.context,"WEB_UPLOAD","Callback sélecteur natif reçu ; fenêtre visible="+AgentVision.visibleWindow(web));
         if(!p.valid()){
             chooser.onReceiveValue(null);
             if(p.cb.isActive())p.cb.finish(false,"La page a changé avant l'envoi du fichier.");

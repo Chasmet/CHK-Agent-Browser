@@ -28,6 +28,18 @@
     const s=getComputedStyle(el);
     return s.display==='none'||s.visibility==='hidden'||s.opacity==='0'||el.closest('[aria-hidden="true"],[inert]')?null:r;
   }
+  // The target may be hit-testable while an ancestor is fully transparent.
+  // Match BrowserScripts.hiddenReason; report the blocked control rather than
+  // advertising it as clickable or changing any site-owned style during a read.
+  function ancestorVisibility(el){
+    for(let p=el.parentElement||(el.getRootNode&&el.getRootNode().host);p&&p.nodeType===1;p=p.parentElement||(p.getRootNode&&p.getRootNode().host)){
+      const s=getComputedStyle(p);
+      if(s.visibility==='hidden'||s.visibility==='collapse')return 'ancestor_visibility';
+      if(s.display==='none')return 'ancestor_display_none';
+      if(s.opacity==='0')return 'ancestor_opacity_zero';
+    }
+    return '';
+  }
   function text(el,n){
     const v=el.getAttribute('aria-label')||el.getAttribute('title')||el.getAttribute('placeholder')||el.innerText||'';
     return String(v).replace(/\s+/g,' ').trim().slice(0,n);
@@ -125,11 +137,12 @@
       if(!actionable&&!scannable&&!candidate)continue;
       r=displayed(el);if(!r)continue;
       if(actionable&&controls.length<120){
-        const box=bounds(r),obstructed=centerBlocked(el,box);
+        const box=bounds(r),obstructed=centerBlocked(el,box),visibilityIssue=ancestorVisibility(el);
         const row={role:(el.getAttribute('role')||el.tagName.toLowerCase()),label:text(el,160),
           value:el.matches('input,textarea,select')?String(el.value||'').slice(0,120):'',
-          enabled:!obstructed&&!el.disabled&&!el.closest('[aria-disabled="true"],[aria-busy="true"]')&&!el.matches(':disabled')&&getComputedStyle(el).pointerEvents!=='none',
+          enabled:!visibilityIssue&&!obstructed&&!el.disabled&&!el.closest('[aria-disabled="true"],[aria-busy="true"]')&&!el.matches(':disabled')&&getComputedStyle(el).pointerEvents!=='none',
           obstructed,bounds:box};
+        if(visibilityIssue)row.visibility_issue=visibilityIssue;
         const checked=el.getAttribute('aria-checked');
         if(el.type==='checkbox'||el.type==='radio')row.checked=el.indeterminate?'mixed':!!el.checked;
         else if(checked!==null)row.checked=checked==='mixed'?'mixed':checked==='true';

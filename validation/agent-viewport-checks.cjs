@@ -4,8 +4,10 @@ const vm = require('node:vm');
 const assert = require('node:assert/strict');
 
 const source = fs.readFileSync('app/src/main/assets/agent_vision.js','utf8');
-function run({rect, viewport, disabled=false, hidden=false, busy=false, ignorePointer=false}) {
+function run({rect, viewport, disabled=false, hidden=false, busy=false, ignorePointer=false,ancestorOpacity='1'}) {
+  const parent={nodeType:1,parentElement:null};
   const button = {
+    parentElement:parent,
     tagName: 'BUTTON', disabled, innerText:'Importer', scrollHeight:20, clientHeight:20,
     getAttribute:()=>null, getBoundingClientRect:()=>({...rect,right:rect.left+rect.width,bottom:rect.top+rect.height}),
     matches:q=>q.includes('button,a,input'),
@@ -14,7 +16,7 @@ function run({rect, viewport, disabled=false, hidden=false, busy=false, ignorePo
   const doc = {body:{innerText:button.innerText},querySelectorAll:q=>q==='*'?[button]:[]};
   const context = {
     document:doc,performance:{now:()=>1},innerWidth:1000,innerHeight:1200,
-    getComputedStyle:()=>({display:'block',visibility:'visible',opacity:'1',pointerEvents:ignorePointer?'none':'auto'}),
+    getComputedStyle:el=>({display:'block',visibility:'visible',opacity:el===parent?ancestorOpacity:'1',pointerEvents:ignorePointer?'none':'auto'}),
     location:{href:'https://fixture.example/'},scrollX:0,scrollY:0
   };
   if(viewport!==undefined) context.visualViewport=viewport;
@@ -34,6 +36,9 @@ for(const property of ['disabled','busy','ignorePointer'])
   assert.equal(run({rect,viewport,[property]:true}).controls[0].enabled,false);
 assert.equal(run({rect,viewport,hidden:true}).controls.length,0);
 assert.deepEqual(run({rect,viewport:{width:0,height:0}}).controls[0].bounds,{x:225,y:320,width:100,height:50});
+const transparent=run({rect,viewport,ancestorOpacity:'0'}).controls[0];
+assert.equal(transparent.enabled,false);
+assert.equal(transparent.visibility_issue,'ancestor_opacity_zero');
 console.log('PASS: zoomed desktop/mobile viewport, visible clipping, disabled and hidden controls, legacy fallback');
 
 function fingerprint({n=72,visible=false,duplicate=false,interactive=false,caption='Heure',semantic=true}={}){
