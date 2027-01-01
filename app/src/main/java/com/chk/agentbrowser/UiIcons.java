@@ -24,6 +24,9 @@ final class UiIcons {
                 case "video":case "play":p.setStyle(Paint.Style.FILL);Path tri=new Path();tri.moveTo(8,4);tri.lineTo(21,12);tri.lineTo(8,20);tri.close();c.drawPath(tri,p);break;
                 case "image":c.drawRoundRect(2,3,22,21,3,3,p);c.drawCircle(8,8,1.5f,p);Path mountain=new Path();mountain.moveTo(3,19);mountain.lineTo(10,12);mountain.lineTo(14,16);mountain.lineTo(18,11);mountain.lineTo(22,17);c.drawPath(mountain,p);break;
                 case "audio":c.drawLine(10,18,10,5,p);c.drawLine(10,5,20,3,p);c.drawLine(20,3,20,16,p);p.setStyle(Paint.Style.FILL);c.drawOval(3,16,10,21,p);c.drawOval(13,14,20,19,p);break;
+                case "apk":c.drawRoundRect(4,7,20,19,3,3,p);c.drawLine(7,7,5,3,p);c.drawLine(17,7,19,3,p);p.setStyle(Paint.Style.FILL);c.drawCircle(9,12,1.2f,p);c.drawCircle(15,12,1.2f,p);break;
+                case "package":c.drawRect(3,5,21,21,p);c.drawLine(3,10,21,10,p);c.drawLine(12,5,12,10,p);break;
+                case "pdf":c.drawRoundRect(4,2,20,22,2,2,p);p.setStyle(Paint.Style.FILL);p.setTextSize(7);p.setTypeface(Typeface.DEFAULT_BOLD);p.setTextAlign(Paint.Align.CENTER);c.drawText("PDF",12,16,p);break;
                 case "document":case "text":c.drawRoundRect(4,2,20,22,2,2,p);for(int y=7;y<=17;y+=5)c.drawLine(8,y,16,y,p);break;
                 case "download":c.drawLine(12,2,12,16,p);c.drawLine(7,11,12,16,p);c.drawLine(12,16,17,11,p);c.drawLine(3,18,3,22,p);c.drawLine(3,22,21,22,p);c.drawLine(21,22,21,18,p);break;
                 case "history":case "speed":c.drawCircle(12,12,9,p);c.drawLine(12,6,12,12,p);c.drawLine(12,12,17,14,p);break;

@@ -115,7 +115,7 @@ final class WorkspaceFileAdapter extends RecyclerView.Adapter<WorkspaceFileAdapt
         layout.setMargins(dp(3),dp(3),dp(3),dp(3));
         card.setLayoutParams(layout);
         ImageView icon=new ImageView(context);
-        icon.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        icon.setScaleType(ImageView.ScaleType.FIT_CENTER);
         icon.setContentDescription("Aperçu du fichier");
         card.addView(icon,new LinearLayout.LayoutParams(tile?-1:dp(54),dp(tile?108:54)));
         LinearLayout info=new LinearLayout(context);info.setOrientation(LinearLayout.VERTICAL);
@@ -156,12 +156,18 @@ final class WorkspaceFileAdapter extends RecyclerView.Adapter<WorkspaceFileAdapt
             (when.isEmpty()?"":" · "+when));
         boolean model="model/gltf-binary".equals(entry.mime)||FileFormats.extension(entry.name).equals("glb");
         holder.card.setContentDescription((entry.folder?"Dossier ":model?"Modèle 3D ":"Fichier ")+entry.name);
+        String ext=FileFormats.extension(entry.name);
+        ThumbnailLoader.Kind thumb=entry.folder?null:ThumbnailLoader.kindFor(entry.name,entry.mime);
+        boolean apk=thumb==ThumbnailLoader.Kind.APK,pdf=thumb==ThumbnailLoader.Kind.PDF;
+        boolean bundle="aab".equals(ext);
+        holder.icon.setScaleType(thumb==ThumbnailLoader.Kind.IMAGE||thumb==ThumbnailLoader.Kind.VIDEO?
+            ImageView.ScaleType.CENTER_CROP:ImageView.ScaleType.FIT_CENTER);
         holder.icon.setImageDrawable(UiIcons.icon(context,entry.folder?"folder":
-            model?"model":
+            model?"model":apk?"apk":bundle?"package":pdf?"pdf":
             entry.mime.startsWith("video/")?"video":
             entry.mime.startsWith("image/")?"image":
             entry.mime.startsWith("audio/")?"audio":"document",
-            entry.folder?0xfffbbc04:0xff4e83c2,entry.folder?34:28));
+            entry.folder?0xffe6a84d:apk?0xff288d58:pdf?0xffd84040:bundle?0xff8158b7:0xff4e83c2,34));
         holder.card.setOnClickListener(v->{
             if(selectMode){
                 if(selection.contains(path))selection.remove(path);else selection.add(path);
@@ -176,9 +182,9 @@ final class WorkspaceFileAdapter extends RecyclerView.Adapter<WorkspaceFileAdapt
         holder.more.setVisibility(selectMode?View.GONE:View.VISIBLE);
         holder.more.setContentDescription("Options de "+entry.name);
         holder.more.setOnClickListener(v->actions.menu(path));
-        if(!entry.folder&&(entry.mime.startsWith("image/")||entry.mime.startsWith("video/"))){
+        if(thumb!=null){
             int ticket=generation;
-            ThumbnailLoader.load(context,path,0,entry.mime.startsWith("video/"),
+            ThumbnailLoader.load(context,path,0,thumb,
                 new ThumbnailLoader.Result(){
                     public boolean current(){return ticket==generation &&
                         path.equals(holder.boundPath)&&!context.isFinishing()&&!context.isDestroyed();}

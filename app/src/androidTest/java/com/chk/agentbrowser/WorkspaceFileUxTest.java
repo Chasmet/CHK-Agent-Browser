@@ -192,6 +192,35 @@ public final class WorkspaceFileUxTest {
         }finally{instrument.runOnMainSync(activity::finish);}
     }
 
+    @Test public void actualApkIconAndPdfCoverAreReadLocally()throws Exception{
+        assertEquals(ThumbnailLoader.Kind.APK,ThumbnailLoader.kindFor("game.APK","application/octet-stream"));
+        assertEquals(ThumbnailLoader.Kind.PDF,ThumbnailLoader.kindFor("manual.pdf","application/octet-stream"));
+        assertNull(ThumbnailLoader.kindFor("game.aab","application/octet-stream"));
+        File ownApk=new File(context.getApplicationInfo().sourceDir);
+        android.graphics.Bitmap icon=ThumbnailLoader.apkIcon(context,ownApk);
+        assertNotNull("Installed test target archive must expose its real icon",icon);
+        assertEquals(192,icon.getWidth());
+        assertEquals(192,icon.getHeight());
+        icon.recycle();
+        File pdf=File.createTempFile("workspace-cover",".pdf",context.getCacheDir());
+        try{
+            android.graphics.pdf.PdfDocument doc=new android.graphics.pdf.PdfDocument();
+            try(FileOutputStream out=new FileOutputStream(pdf)){
+                android.graphics.pdf.PdfDocument.Page page=doc.startPage(
+                    new android.graphics.pdf.PdfDocument.PageInfo.Builder(100,200,1).create());
+                page.getCanvas().drawColor(android.graphics.Color.RED);
+                doc.finishPage(page);
+                doc.writeTo(out);
+            }finally{doc.close();}
+            android.graphics.Bitmap cover=ThumbnailLoader.pdfCover(pdf);
+            assertNotNull(cover);
+            assertEquals(160,cover.getWidth());
+            assertEquals(320,cover.getHeight());
+            assertEquals(android.graphics.Color.RED,cover.getPixel(80,160));
+            cover.recycle();
+        }finally{pdf.delete();}
+    }
+
     private static boolean storeExists(File file){return file.isFile();}
     private static void writeSilenceWave(File output)throws Exception{
         int sampleRate=8000,bytes=sampleRate*2;

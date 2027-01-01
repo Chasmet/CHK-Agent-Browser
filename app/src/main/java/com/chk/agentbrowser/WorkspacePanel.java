@@ -280,7 +280,9 @@ public final class WorkspacePanel {
                 folder=path;offset=0;search.setText("");refresh();
             }else openFile(path,false);
         });card.setOnLongClickListener(v->{fileMenu(path);return true;});
-        if(!dir&&(mime.startsWith("image/")||mime.startsWith("video/"))){final int ticket=generation;ThumbnailLoader.load(a,path,0,mime.startsWith("video/"),new ThumbnailLoader.Result(){public boolean current(){return ticket==generation&&!a.isFinishing();}public void ready(android.graphics.Bitmap b){thumb.setImageBitmap(b);}});}
+        ThumbnailLoader.Kind thumbKind=dir?null:ThumbnailLoader.kindFor(name,mime);
+        if(thumbKind==ThumbnailLoader.Kind.APK||thumbKind==ThumbnailLoader.Kind.PDF)thumb.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        if(thumbKind!=null){final int ticket=generation;ThumbnailLoader.load(a,path,0,thumbKind,new ThumbnailLoader.Result(){public boolean current(){return ticket==generation&&!a.isFinishing();}public void ready(android.graphics.Bitmap b){thumb.setImageBitmap(b);}});}
     }
     private void updateFloating(){
         if(floatingButton==null||floatingParams==null)return;
@@ -317,30 +319,34 @@ public final class WorkspacePanel {
         count.setTag("workspace_selected_count");
         heading.addView(count,new LinearLayout.LayoutParams(0,-2,1));
         heading.addView(batchButton("✕  Fermer",this::endSelection));
-        LinearLayout actions=new LinearLayout(a);
-        actions.setGravity(android.view.Gravity.CENTER_VERTICAL);
-        selectionToolbar.addView(actions,new LinearLayout.LayoutParams(-1,MobileUi.dp(a,52)));
-        HorizontalScrollView scroll=new HorizontalScrollView(a);
-        scroll.setHorizontalScrollBarEnabled(false);
-        actions.addView(scroll,new LinearLayout.LayoutParams(0,MobileUi.dp(a,52),1));
-        LinearLayout buttons=new LinearLayout(a);
-        buttons.setGravity(android.view.Gravity.CENTER_VERTICAL);
-        buttons.setPadding(MobileUi.dp(a,7),0,MobileUi.dp(a,7),0);
-        scroll.addView(buttons);
-        buttons.addView(batchButton("Partager",this::shareSelected));
-        buttons.addView(batchButton("Copier",()->batchAction(0)));
-        buttons.addView(batchButton("Déplacer",()->batchAction(1)));
+        LinearLayout first=new LinearLayout(a),second=new LinearLayout(a);
+        first.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        second.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        selectionToolbar.addView(first,new LinearLayout.LayoutParams(-1,-2));
+        selectionToolbar.addView(second,new LinearLayout.LayoutParams(-1,-2));
+        addSelectionAction(first,batchButton("Partager",this::shareSelected));
+        addSelectionAction(first,batchButton("Copier",()->batchAction(0)));
+        addSelectionAction(first,batchButton("Déplacer",()->batchAction(1)));
         TextView rename=batchButton("Renommer",()->{
             if(selected.size()==1)renameItem(selected.iterator().next());
         });
         rename.setAlpha(selected.size()==1?1f:0.4f);
         rename.setEnabled(selected.size()==1);
-        buttons.addView(rename);
-        buttons.addView(batchButton("Corbeille",()->batchAction(2)));
+        addSelectionAction(second,rename);
+        addSelectionAction(second,batchButton("Corbeille",()->batchAction(2)));
         TextView more=batchButton("⋮ Plus",this::selectionMore);
         more.setTag("workspace_selection_more");
         more.setContentDescription("Plus d'options : partager, enregistrer sur le téléphone, ouvrir avec et propriétés");
-        actions.addView(more,new LinearLayout.LayoutParams(MobileUi.dp(a,87),MobileUi.dp(a,50)));
+        addSelectionAction(second,more);
+    }
+    /** Equal-width actions keep every label and the overflow visible on narrow phones. */
+    private void addSelectionAction(LinearLayout row,TextView button){
+        button.setTextSize(14);
+        button.setMinHeight(MobileUi.dp(a,48));
+        button.setPadding(MobileUi.dp(a,3),MobileUi.dp(a,5),MobileUi.dp(a,3),MobileUi.dp(a,5));
+        LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-2,1);
+        lp.setMargins(MobileUi.dp(a,2),MobileUi.dp(a,1),MobileUi.dp(a,2),MobileUi.dp(a,1));
+        row.addView(button,lp);
     }
     private void renameItem(String path){
         boolean directory=false;
@@ -394,7 +400,7 @@ public final class WorkspacePanel {
             if(skipped>0)toast(skipped+" dossier(s) ignoré(s) pour le partage");
         }catch(Exception e){toast("Aucune application disponible pour partager");}
     }
-    /** Options remain reachable even when the horizontal action strip is scrolled. */
+    /** All secondary actions remain accessible through the overflow menu. */
     private void selectionMore(){
         if(selected.isEmpty()){toast("Sélectionne un fichier");return;}
         final String[] items={"Partager…","Enregistrer sur le téléphone","Ouvrir avec…",
