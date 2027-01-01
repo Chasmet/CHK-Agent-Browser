@@ -40,7 +40,7 @@ public final class AgentService extends Service implements AgentClient.IncomingL
         AgentService running = instance;
         return running != null && running.direct != null && running.direct.listening();
     }
-    private boolean deliberateStop=false;
+    private volatile boolean deliberateStop=false;
     private volatile boolean foregroundReady;
     private boolean lastRender,lastLocal,lastDirect,lastThird;
     private String stopReason="fin du service, origine non déterminée";
@@ -63,6 +63,11 @@ public final class AgentService extends Service implements AgentClient.IncomingL
             .put("rapid_stops",p.getInt("rapid_stops",0))
             .put("eco_mode",AgentClient.get(c).isEcoMode())
             .put("cpu_lock_held",service!=null && service.sessionLock!=null && service.sessionLock.isHeld())
+            .put("relay_watchdog_ticks",service==null?0:service.watchdogTicks)
+            .put("relay_watchdog_age_ms",service==null||service.lastWatchdogElapsed==0?-1:SystemClock.elapsedRealtime()-service.lastWatchdogElapsed)
+            .put("relay_watchdog_gaps",service==null?0:service.watchdogGaps)
+            .put("relay_watchdog_last_gap_ms",service==null?0:service.watchdogGapMs)
+            .put("relay_watchdog_last_sleep_ms",service==null?0:service.watchdogSleepMs)
             .put("browser_attached",AgentClient.get(c).browserAttached())
             .put("browser_detached_commands",service==null?0:service.detachedCommands)
             .put("screen_on_events",service==null?0:service.screenOnEvents)
@@ -92,6 +97,7 @@ public final class AgentService extends Service implements AgentClient.IncomingL
         if(Local3Client.get(this).enabled())Local3Client.get(this).start();
         AgentClient client=AgentClient.get(this);
         if(client.isEnabled()&&!client.isDirectMode()&&!client.serviceModeRunning())client.startServiceMode(this);
+        updateRelayWatchdog();
         refreshNotification();
     }
     private volatile int recoveryRequests, screenOnEvents, detachedCommands;
@@ -125,7 +131,43 @@ public final class AgentService extends Service implements AgentClient.IncomingL
     private void networkChanged(){
         main.post(()->recoverChannels("réseau",false));
     }
-    private PowerManager.WakeLock sessionLock;
+    private volatile PowerManager.WakeLock sessionLock;
+    private java.util.concurrent.ScheduledExecutorService relayWatchdog;
+    private volatile long lastWatchdogElapsed,lastWatchdogUptime,watchdogGapMs,watchdogSleepMs;
+    private volatile int watchdogTicks,watchdogGaps;
+    private void updateRelayWatchdog(){
+        AgentClient relay=AgentClient.get(this);
+        if(!foregroundReady||deliberateStop||!relay.isEnabled()||relay.isDirectMode()){
+            stopRelayWatchdog();return;
+        }
+        if(relayWatchdog!=null)return;
+        lastWatchdogElapsed=SystemClock.elapsedRealtime();
+        lastWatchdogUptime=SystemClock.uptimeMillis();
+        relayWatchdog=java.util.concurrent.Executors.newSingleThreadScheduledExecutor(r->new Thread(r,"CHK-Render-watchdog"));
+        relayWatchdog.scheduleWithFixedDelay(()->{
+            if(instance!=this||!foregroundReady||deliberateStop||!relay.isEnabled()||relay.isDirectMode())return;
+            try{
+                long elapsed=SystemClock.elapsedRealtime(),uptime=SystemClock.uptimeMillis();
+                long gap=elapsed-lastWatchdogElapsed;
+                long suspended=Math.max(0,gap-(uptime-lastWatchdogUptime));
+                lastWatchdogElapsed=elapsed;lastWatchdogUptime=uptime;watchdogTicks++;
+                if(gap>35000L){
+                    watchdogGaps++;watchdogGapMs=gap;watchdogSleepMs=suspended;
+                    PowerManager power=(PowerManager)getSystemService(POWER_SERVICE);
+                    AgentLog.add(this,"veille","surveillance retardée "+gap/1000+" s · CPU suspendu estimé "+suspended/1000+
+                        " s · écran "+(power!=null&&power.isInteractive()?"actif":"éteint"));
+                    relay.reconnect();
+                }
+                maintainSessionLock();
+                relay.checkRelayHealth();
+            }catch(RuntimeException failure){
+                AgentLog.add(this,"veille","surveillance : "+failure.getClass().getSimpleName());
+            }
+        },0,15,java.util.concurrent.TimeUnit.SECONDS);
+    }
+    private void stopRelayWatchdog(){
+        if(relayWatchdog!=null){relayWatchdog.shutdownNow();relayWatchdog=null;}
+    }
     private boolean observingPower;
     private volatile long lastCommand=-1L;
     private volatile int screenOffCommands;
@@ -137,11 +179,15 @@ public final class AgentService extends Service implements AgentClient.IncomingL
             PowerManager power=(PowerManager)getSystemService(POWER_SERVICE);
             maintainSessionLock();
             // Idle maintenance windows can arrive with no change of network.
-            if(Intent.ACTION_SCREEN_ON.equals(action)){
+            if(Intent.ACTION_SCREEN_OFF.equals(action)){
+                AgentLog.add(AgentService.this,"veille","écran éteint");
+            }else if(Intent.ACTION_SCREEN_ON.equals(action)){
+                AgentLog.add(AgentService.this,"veille","écran rallumé");
                 screenOnEvents++;
                 recoverChannels("écran rallumé",false);
-            }else if(PowerManager.ACTION_DEVICE_IDLE_MODE_CHANGED.equals(action) && !power.isDeviceIdleMode()){
-                recoverChannels("sortie de veille",false);
+            }else if(PowerManager.ACTION_DEVICE_IDLE_MODE_CHANGED.equals(action)&&power!=null){
+                AgentLog.add(AgentService.this,"veille",power.isDeviceIdleMode()?"entrée en veille système":"sortie de veille système");
+                if(!power.isDeviceIdleMode())recoverChannels("sortie de veille",false);
             }else if(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED.equals(action) && !power.isPowerSaveMode()){
                 recoverChannels("fin du mode économie",false);
             }
@@ -187,7 +233,7 @@ public final class AgentService extends Service implements AgentClient.IncomingL
             main.postDelayed(this,30000L);
         }
     };
-    private void maintainSessionLock(){
+    private synchronized void maintainSessionLock(){
         if(sessionLock==null)return;
         AgentClient client=AgentClient.get(this);
         boolean enabled=foregroundReady && !deliberateStop &&
@@ -259,8 +305,11 @@ public final class AgentService extends Service implements AgentClient.IncomingL
             @Override public void onBlockedStatusChanged(Network network,boolean blocked){
                 // Android 10+ can restore access to the same network after Doze
                 // without another onAvailable or capability change.
-                if(blocked)blockedNetwork=network;
-                else if(network.equals(blockedNetwork)){
+                if(blocked){
+                    if(!network.equals(blockedNetwork))AgentLog.add(AgentService.this,"réseau","accès réseau bloqué par Android");
+                    blockedNetwork=network;
+                }else if(network.equals(blockedNetwork)){
+                    AgentLog.add(AgentService.this,"réseau","accès réseau débloqué par Android");
                     blockedNetwork=null;
                     main.post(()->recoverChannels("accès réseau rétabli",false));
                 }
@@ -402,6 +451,7 @@ public final class AgentService extends Service implements AgentClient.IncomingL
         else Local3Client.get(this).stop();
         main.removeCallbacks(maintenance);main.post(maintenance);
         AgentClient.get(this).startServiceMode(this);
+        updateRelayWatchdog();
         lastRender=AgentClient.get(this).isEnabled();lastLocal=Local2Client.get(this).enabled();lastDirect=AgentClient.get(this).isDirectMode();lastThird=Local3Client.get(this).enabled();
         return START_STICKY;
     }
@@ -493,6 +543,7 @@ public final class AgentService extends Service implements AgentClient.IncomingL
     @Override public IBinder onBind(Intent intent){return null;}
     @Override public void onDestroy() {
         foregroundReady=false;
+        stopRelayWatchdog();
         android.content.SharedPreferences health=getSharedPreferences("mcp_service_health",0);
         long now=SystemClock.elapsedRealtime(),previous=health.getLong("last_destroy_elapsed",-1);
         int rapid=previous>=0&&now>=previous&&now-previous<120000L?Math.min(10,health.getInt("rapid_stops",0)+1):1;
@@ -503,7 +554,7 @@ public final class AgentService extends Service implements AgentClient.IncomingL
             unregisterReceiver(powerEvents);
             observingPower=false;
         }
-        if(sessionLock!=null&&sessionLock.isHeld())sessionLock.release();
+        synchronized(this){if(sessionLock!=null&&sessionLock.isHeld())sessionLock.release();}
         if(connectivity!=null&&networkCallback!=null){
             try{connectivity.unregisterNetworkCallback(networkCallback);}catch(RuntimeException ignored){}
         }

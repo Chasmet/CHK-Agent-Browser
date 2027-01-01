@@ -84,7 +84,7 @@ jobs:
           disable-animations: true
           emulator-options: -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -no-snapshot
           script: |
-            ./gradlew --no-daemon :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.chk.agentbrowser.AgentKeyboardIntegrationTest,com.chk.agentbrowser.StudioLayersIntegrationTest,com.chk.agentbrowser.PrivateWebCaptureTest,com.chk.agentbrowser.Local3RecoveryTest,com.chk.agentbrowser.Local2BrowserAutomationTest,com.chk.agentbrowser.Local2SessionIntegrationTest,com.chk.agentbrowser.StudioSubtitlesTest,com.chk.agentbrowser.VideoEditorIntegrationTest#timedSubtitlesAppearAndDisappearAcrossRealExportClipBoundary
+            ./gradlew --no-daemon :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.chk.agentbrowser.RelayPollScheduleIntegrationTest,com.chk.agentbrowser.AgentKeyboardIntegrationTest,com.chk.agentbrowser.StudioLayersIntegrationTest,com.chk.agentbrowser.PrivateWebCaptureTest,com.chk.agentbrowser.Local3RecoveryTest,com.chk.agentbrowser.Local2BrowserAutomationTest,com.chk.agentbrowser.Local2SessionIntegrationTest,com.chk.agentbrowser.StudioSubtitlesTest,com.chk.agentbrowser.VideoEditorIntegrationTest#timedSubtitlesAppearAndDisappearAcrossRealExportClipBoundary
             bash validation/install_studio_test_model.sh
             # Keep all pre-existing regression tests on their original ATD environment.
             # The four GLB GPU tests are mandatory in the standard-image step above; ATD disables drawing.
@@ -163,7 +163,7 @@ jobs:
           PYAPK
           SIGNER="$ANDROID_HOME/build-tools/35.0.0/apksigner"
           "$SIGNER" verify --verbose --print-certs "$APK"
-          curl --fail --silent --show-error --location --retry 2 -o previous-release.apk https://github.com/Chasmet/CHK-Agent-Browser/releases/download/v1.0.869/CHK-Agent-Browser-1.0.869.apk
+          curl --fail --silent --show-error --location --retry 2 -o previous-release.apk https://github.com/Chasmet/CHK-Agent-Browser/releases/download/v1.0.871/CHK-Agent-Browser-1.0.871.apk
           cert() { "$SIGNER" verify --print-certs "$1" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p'; }
           PREVIOUS_CERT=$(cert previous-release.apk)
           test -n "$PREVIOUS_CERT"

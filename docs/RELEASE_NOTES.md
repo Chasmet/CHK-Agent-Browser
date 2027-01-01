@@ -1,3 +1,12 @@
+# Connecteur Render : continuité en arrière-plan
+
+- Communication MCP sur un worker série indépendant du navigateur et du thread d’interface. Les commandes restent exécutées par leurs gestionnaires habituels, avec contrôle du reçu avant l’action suivante.
+- Surveillance Render toutes les 15 secondes, renouvellement du verrou processeur existant, reprise des échanges anciens et tentative d’interruption des requêtes HTTP au-delà de 35 secondes. Aucun écran rallumé, aucune nouvelle permission, aucune relance automatique d’une action dont le résultat est incertain.
+- Diagnostic des retards de surveillance, du temps CPU suspendu estimé, des blocages réseau Android, du dernier passage UI et des reprises. Android peut toujours suspendre ou arrêter un processus malgré les autorisations; la tenue prolongée doit être vérifiée sur le HONOR.
+- Fichiers, Notes, Cut, Studio, autorisations, identifiants et autres canaux inchangés.
+
+---
+
 # CHK Agent Browser • Navigateur, connecteur et outils de création
 
 - Suppression du navigateur Tor, de son service, des dépendances et des commandes associées. Les adresses .onion restent bloquées dans le navigateur classique. Aucune suppression des données personnelles lors de la mise à jour.

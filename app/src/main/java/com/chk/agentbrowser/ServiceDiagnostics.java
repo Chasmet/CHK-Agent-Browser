@@ -45,6 +45,8 @@ final class ServiceDiagnostics {
             +" · mode éco MCP "+(state.optBoolean("eco_mode")?"actif":"inactif")
             +" · verrou processeur "+(state.optBoolean("cpu_lock_held")?"actif":"inactif")
             +"\nRestriction arrière-plan Android : "+(!state.has("background_restricted")?"inconnue":state.optBoolean("background_restricted")?"oui":"non")
+            +"\nSurveillance Render : "+state.optInt("relay_watchdog_ticks")+" passages · dernier il y a "+state.optLong("relay_watchdog_age_ms",-1)+" ms"
+            +"\nRetards de surveillance : "+state.optInt("relay_watchdog_gaps")+" · dernier "+state.optLong("relay_watchdog_last_gap_ms")+" ms · CPU suspendu estimé "+state.optLong("relay_watchdog_last_sleep_ms")+" ms"
             +"\nCommandes reçues écran éteint durant la session : "+state.optInt("screen_off_commands")
             +"\nCommandes reçues sans navigateur actif : "+state.optInt("browser_detached_commands")
             +"\nDemandes de reconnexion automatique : "+state.optInt("recovery_requests")

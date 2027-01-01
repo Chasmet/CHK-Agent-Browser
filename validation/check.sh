@@ -48,3 +48,6 @@ java -cp "$task_tmp" com.chk.agentbrowser.BrowserLoadQueueChecks
 
 javac -d "$task_tmp" "$browser_src/DesktopGeometry.java" validation/DesktopGeometryChecks.java
 java -cp "$task_tmp" com.chk.agentbrowser.DesktopGeometryChecks
+
+javac -d "$task_tmp" "$browser_src/RelayPollSchedule.java" validation/RelayPollScheduleChecks.java
+java -cp "$task_tmp" com.chk.agentbrowser.RelayPollScheduleChecks

@@ -17,6 +17,8 @@ import java.security.SecureRandom;
 import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledThreadPoolExecutor;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * The MCP poller belongs to AgentService, never to an Activity.
@@ -31,7 +33,36 @@ public final class AgentClient {
     private final Context app;
     private final SharedPreferences settings;
     private final Handler ui = new Handler(Looper.getMainLooper());
-    private final ExecutorService io = Executors.newSingleThreadExecutor();
+    private final ScheduledThreadPoolExecutor io = new ScheduledThreadPoolExecutor(1,r->new Thread(r,"CHK-Render"));
+    private final RelayPollSchedule pollSchedule=new RelayPollSchedule(io,SystemClock::elapsedRealtime,this::poll);
+    private final ExecutorService httpAborter=Executors.newSingleThreadExecutor(r->new Thread(r,"CHK-Render-abort"));
+    private static final long HTTP_DEADLINE_MS=35000L;
+    private volatile long sessionStarted, lastPollStarted, lastUiProbe;
+    private volatile boolean staleContact;
+    private volatile int staleRecoveries, httpAborts;
+    private final AtomicBoolean snapshotPosted=new AtomicBoolean();
+    private static final class PageSnapshot {
+        final String page,title,source;
+        PageSnapshot(String page,String title,String source){this.page=page;this.title=title;this.source=source;}
+    }
+    private volatile PageSnapshot snapshot=new PageSnapshot("","","none");
+    private static final class Offer {
+        final JSONObject command;
+        final int generation;
+        final long received;
+        Offer(JSONObject command,int generation){this.command=command;this.generation=generation;received=SystemClock.elapsedRealtime();}
+    }
+    private volatile Offer offered;
+    private static final class ActiveHttp {
+        final HttpURLConnection connection;
+        final String kind;
+        final long started;
+        final AtomicBoolean aborted=new AtomicBoolean();
+        ActiveHttp(HttpURLConnection connection,String path,long started){
+            this.connection=connection;this.kind=path.substring(path.lastIndexOf('/')+1);this.started=started;
+        }
+    }
+    private volatile ActiveHttp activeHttp;
     private volatile boolean running;
     private volatile boolean inFlight;
     private volatile Activity screen;
@@ -51,7 +82,7 @@ public final class AgentClient {
     private boolean registering;
     private int registrationEpoch;
     private int networkErrors;
-    private int generation;
+    private volatile int generation;
     private volatile long lastContact;
     private volatile long lastHeartbeat;
     private volatile String lastError = "";
@@ -60,8 +91,6 @@ public final class AgentClient {
     private volatile long lastCommandDurationMs = -1L;
     private volatile int successfulRequests;
     private volatile int failedRequests;
-    private final SessionPowerPolicy.ResumeSignal resume = new SessionPowerPolicy.ResumeSignal();
-    private final Runnable tick = this::poll;
     private final Runnable expiry = () -> finishPending(false, "Commande expirée. Vérifie la connexion et le mode autonome.");
 
     public interface ResultCallback {
@@ -169,8 +198,7 @@ public final class AgentClient {
         DirectMcpServer.secret(app);
         running = false;
         generation++;
-        resume.clear();
-        ui.removeCallbacks(tick);
+        pollSchedule.cancel();offered=null;
         ui.removeCallbacks(expiry);
         pending = null;
         presenting = false;
@@ -190,7 +218,13 @@ public final class AgentClient {
     public String lastErrorSummary(){return lastError.isEmpty()?"aucune":lastError;}
     JSONObject relayMetrics()throws Exception{
         long now=SystemClock.elapsedRealtime();
-        return new JSONObject().put("last_contact_age_ms",lastContact>0?Math.max(0L,now-lastContact):-1L)
+        Offer offer=offered;ActiveHttp request=activeHttp;
+        return new JSONObject().put("poll_in_flight",inFlight)
+            .put("last_poll_age_ms",age(now,lastPollStarted)).put("ui_snapshot_age_ms",age(now,lastUiProbe))
+            .put("offered_age_ms",offer==null?-1:age(now,offer.received))
+            .put("http_kind",request==null?"":request.kind).put("http_age_ms",request==null?-1:age(now,request.started))
+            .put("stale_recoveries",staleRecoveries).put("http_aborts",httpAborts)
+            .put("last_contact_age_ms",lastContact>0?Math.max(0L,now-lastContact):-1L)
             .put("last_heartbeat_age_ms",lastHeartbeat>0?Math.max(0L,now-lastHeartbeat):-1L)
             .put("last_http_ms",lastRelayLatencyMs).put("last_phone_command_ms",lastCommandDurationMs)
             .put("http_success_count",successfulRequests).put("http_failure_count",failedRequests)
@@ -200,7 +234,10 @@ public final class AgentClient {
         return "Latence relais : "+(lastRelayLatencyMs<0?"non mesurée":lastRelayLatencyMs+" ms")+
             "\nMoyenne mobile : "+(meanRelayLatencyMs<0?"non mesurée":meanRelayLatencyMs+" ms")+
             "\nÉchanges réussis / échecs : "+successfulRequests+" / "+failedRequests+
-            "\nDernière commande : "+(lastCommandDurationMs<0?"non mesurée":lastCommandDurationMs+" ms");
+            "\nDernière commande : "+(lastCommandDurationMs<0?"non mesurée":lastCommandDurationMs+" ms")+
+            "\nSurveillance Render : reprises "+staleRecoveries+" · interruptions HTTP "+httpAborts+
+            "\nDernier passage réseau / UI : "+age(SystemClock.elapsedRealtime(),lastPollStarted)+" / "+
+                age(SystemClock.elapsedRealtime(),lastUiProbe)+" ms";
     }
     public String shortConnectionStatus(){
         if(Local3Client.get(app).enabled())return "Local 3 · "+Local3Client.get(app).status();
@@ -241,17 +278,47 @@ public final class AgentClient {
         return "Relais connecté · dernier contact il y a " +
             ((SystemClock.elapsedRealtime()-lastContact)/1000) + " s";
     }
-    public void reconnect(){
-        final int session=generation;
-        ui.post(()->{
-            if(session!=generation || isDirectMode() || !running || !isEnabled())return;
-            resume.request();
-            if (!inFlight) schedulePoll(1200L);
-        });
+    private boolean relayActive(){return running&&isEnabled()&&!isDirectMode();}
+    private boolean currentSession(int epoch){return relayActive()&&generation==epoch;}
+    public void reconnect(){if(relayActive())pollSchedule.expedite();}
+    private void schedulePoll(long delay){if(relayActive())pollSchedule.schedule(delay);}
+    private static long age(long now,long timestamp){return timestamp>0?Math.max(0,now-timestamp):-1;}
+    // Called by the service's independent watchdog, never waits for a WebView.
+    void checkRelayHealth(){
+        if(!relayActive())return;
+        long now=SystemClock.elapsedRealtime();
+        long contact=lastContact>0?lastContact:sessionStarted;
+        if(contact>0&&now-contact>=45000L){
+            if(!staleContact){
+                staleContact=true;staleRecoveries++;
+                AgentLog.add(app,"relais","contact ancien "+(now-contact)/1000+" s ; reprise sans écran");
+            }
+            reconnect();
+        }
+        ActiveHttp request=activeHttp;
+        if(request!=null&&now-request.started>=HTTP_DEADLINE_MS&&request.aborted.compareAndSet(false,true)){
+            httpAborts++;
+            AgentLog.add(app,"relais","requête "+request.kind+" au-delà de 35 s ; interruption demandée");
+            // Disconnect may block in an OEM HTTP implementation. Do not block
+            // the watchdog or create a competing poller to retry an action.
+            httpAborter.execute(()->{
+                if(activeHttp==request)try{request.connection.disconnect();}catch(RuntimeException ignored){}
+            });
+        }
     }
-    private void schedulePoll(long delay){
-        ui.removeCallbacks(tick);
-        ui.postDelayed(tick,resume.nextDelay(SystemClock.elapsedRealtime(),delay));
+    private void requestPageSnapshot(){
+        if(!relayActive()||!snapshotPosted.compareAndSet(false,true))return;
+        final int epoch=generation;
+        if(!ui.post(()->{
+            try{
+                if(!currentSession(epoch))return;
+                CommandHandler h=activeHandler();
+                snapshot=new PageSnapshot(h==null?"":h.pageUrl(),h==null?"":h.pageTitle(),h==null?"none":h.sessionSource());
+                lastUiProbe=SystemClock.elapsedRealtime();
+            }catch(RuntimeException ignored){
+                // Last known page is only display metadata, not permission to act.
+            }finally{snapshotPosted.set(false);}
+        }))snapshotPosted.set(false);
     }
     void browserInterrupted(){
         if(pending!=null&&!WorkspaceCommands.handles(pending.optString("action",""))&&!KeyboardCommands.nativeTarget(pending)&&!DesktopCommands.nativeTarget(pending))
@@ -338,30 +405,33 @@ public final class AgentClient {
         settings.edit().putBoolean("enabled", false).apply();
         ui.post(this::closeRetainedBrowserIfIdle);
         running = false;generation++;lastContact=0;
-        resume.clear();
-        ui.removeCallbacks(tick);
+        pollSchedule.cancel();offered=null;
         finishPending(false, "MCP désactivé par le propriétaire.");
     }
     /** Called only from the Android foreground Service. */
     public void startServiceMode(IncomingListener listener) {
         if(isDirectMode()) {
             running = false;
-            resume.clear();
-            ui.removeCallbacks(tick);
+            generation++;pollSchedule.cancel();offered=null;
             incoming = null;
             return;
         }
         incoming = listener;
-        if(!isEnabled()) return;
+        if(!isEnabled()){stopServiceMode();return;}
+        if(!running){
+            sessionStarted=SystemClock.elapsedRealtime();
+            lastContact=0;lastHeartbeat=0;staleContact=false;
+            snapshot=new PageSnapshot("","","none");
+            lastUiProbe=0;
+        }
         running = true;
-        ui.removeCallbacks(tick);
-        ui.post(tick);
+        requestPageSnapshot();
+        schedulePoll(0);
         deliverPending();
     }
     public void stopServiceMode() {
         running = false;generation++;lastContact=0;
-        resume.clear();
-        ui.removeCallbacks(tick);
+        pollSchedule.cancel();offered=null;
         incoming = null;
         finishPending(false, "Service MCP arrêté.");
     }
@@ -648,78 +718,99 @@ public final class AgentClient {
             } catch(Exception e) { reply.finish(false, "Commande refusée : "+e.getClass().getSimpleName()); }
         });
     }
+    private boolean resultWaiting(){return !settings.getString("result_outbox","").isEmpty();}
+    private boolean relayBusy(){return pending!=null||offered!=null||resultWaiting();}
+    private void contacted(int epoch){
+        if(!currentSession(epoch))return;
+        lastContact=SystemClock.elapsedRealtime();
+        if(staleContact){
+            staleContact=false;
+            AgentLog.add(app,"relais","contact rétabli");
+        }
+    }
+    /** Transport and receipt flushing run on the serial network worker.
+     * Command execution and WebView inspection remain on the main looper. */
     private void poll() {
-        if(isDirectMode() || !running || !isEnabled()) return;
-        if(inFlight) { ui.removeCallbacks(tick);ui.postDelayed(tick, 1200L); return; }
-        resume.dispatched(SystemClock.elapsedRealtime());
-        inFlight = true;
-        final int requestGeneration=generation;
-        final boolean mustHeartbeat = pending != null;
-        final CommandHandler currentHandler=activeHandler();
-        final String page=currentHandler==null?"":currentHandler.pageUrl();
-        final String title=currentHandler==null?"":currentHandler.pageTitle();
-        final String source=currentHandler==null?"none":currentHandler.sessionSource();
-        io.execute(() -> {
-            JSONObject reply = null;
-            Exception error = null;
-            try {
-                flushResult();
-                if(mustHeartbeat || SystemClock.elapsedRealtime()-lastHeartbeat>=10000L) {
-                    JSONObject info = new JSONObject();
-                    info.put("url", limit(page, 500)); info.put("title", limit(title, 150));
+        if(!relayActive())return;
+        final int epoch=generation;
+        inFlight=true;lastPollStarted=SystemClock.elapsedRealtime();
+        Exception error=null;
+        try{
+            requestPageSnapshot();
+            try{flushResult();}catch(Exception failure){error=failure;}
+            if(!currentSession(epoch))return;
+            if(relayBusy()||SystemClock.elapsedRealtime()-lastHeartbeat>=10000L||lastHeartbeat==0){
+                try{
+                    PageSnapshot page=snapshot;
+                    JSONObject info=new JSONObject();
+                    info.put("url",limit(page.page,500));info.put("title",limit(page.title,150));
                     info.put("autonomous",isAutonomous());
                     info.put("workspace_version",WorkspaceCapabilities.VERSION);
-                    info.put("keyboard_version",1);
-                    info.put("desktop_version",1);
-                    info.put("publication_version",1);
-                    info.put("session_source",source);
+                    info.put("keyboard_version",1).put("desktop_version",1).put("publication_version",1);
+                    info.put("session_source",page.source);
                     info.put("executing_id",settings.getString("executing_id",""));
-                    request("POST", "/agentbrowser/api/heartbeat", info, true);
+                    request("POST","/agentbrowser/api/heartbeat",info,true);
+                    if(!currentSession(epoch))return;
                     lastHeartbeat=SystemClock.elapsedRealtime();
-                }
-                if(!mustHeartbeat) {
-                    reply = request("GET", "/agentbrowser/api/poll", null, true);
-                }
-            } catch(Exception failure) {
-                error = failure;
+                    contacted(epoch);
+                }catch(Exception failure){if(error==null)error=failure;}
             }
-            final JSONObject result = reply;
-            final Exception pollError = error;
-            final long received = SystemClock.elapsedRealtime();
-            ui.post(() -> {
-                inFlight = false;
-                if(!running||requestGeneration!=generation) {
-                    if(running){ui.removeCallbacks(tick);ui.post(tick);}return;
-                }
-                // Never let an old request mark a newly enabled relay as connected.
-                if (pollError == null) {
-                    networkErrors = 0;
-                    lastError = "";
-                    lastContact = received;
-                } else {
-                    networkErrors++;
-                    lastError = pollError.getMessage() == null ? "Réseau indisponible" : pollError.getMessage();
-                    AgentLog.add(app,"réseau","échec relais #"+networkErrors+" : "+pollError.getClass().getSimpleName());
-                }
-                JSONObject command = result == null ? null : result.optJSONObject("command");
-                if(command != null && pending == null && command.has("id")) {
-                    String id=command.optString("id");
-                    if(id.equals(settings.getString("last_result_id",""))) {
-                        settings.edit().putString("result_outbox",settings.getString("last_result","" )).commit();
-                        schedulePoll(200L);return;
+            if(currentSession(epoch)&&!relayBusy()){
+                JSONObject reply=request("GET","/agentbrowser/api/poll",null,true);
+                if(!currentSession(epoch))return;
+                contacted(epoch);
+                JSONObject command=reply.optJSONObject("command");
+                if(command!=null&&command.has("id")){
+                    Offer offer=new Offer(command,epoch);
+                    offered=offer;
+                    if(!currentSession(epoch)||!ui.post(()->acceptOffer(offer))){
+                        if(offered==offer)offered=null;
                     }
-                    pending = command; receivedAt = SystemClock.elapsedRealtime(); presenting = false;
-                    AgentLog.add(app,"commande","reçue : "+command.optString("action","commande"));
-                    settings.edit().putString("last_command_action",command.optString("action","commande"))
-                        .putString("last_command_result","en cours").apply();
-                    ui.postDelayed(expiry, COMMAND_TIMEOUT_MS);
-                    if(incoming != null && !isAutonomous()) incoming.waitingForApproval(command.optString("action","Action"));
-                    deliverPending();
+                }
+            }
+        }catch(Exception failure){error=failure;}
+        finally{
+            inFlight=false;
+            if(currentSession(epoch)){
+                if(error==null){networkErrors=0;lastError="";}
+                else{
+                    networkErrors++;
+                    lastError=error.getMessage()==null?"Réseau indisponible":error.getMessage();
+                    if(networkErrors==1||networkErrors%10==0)
+                        AgentLog.add(app,"réseau","échec relais #"+networkErrors+" : "+error.getClass().getSimpleName());
                 }
                 boolean responsive=screen!=null||(isAutonomous()&&!isEcoMode()&&AgentService.recentCommand());
-                schedulePoll(RelayPolicy.pollDelay(networkErrors,pending!=null,responsive));
-            });
-        });
+                schedulePoll(RelayPolicy.pollDelay(networkErrors,relayBusy(),responsive));
+            }
+        }
+    }
+    private void acceptOffer(Offer offer){
+        if(offered!=offer)return;
+        try{
+            if(!currentSession(offer.generation)||pending!=null)return;
+            JSONObject command=offer.command;
+            String id=command.optString("id");
+            if(id.equals(settings.getString("last_result_id",""))){
+                settings.edit().putString("result_outbox",settings.getString("last_result","")).commit();
+                return;
+            }
+            // Publish pending before releasing the offer: no second poll can
+            // request a command between those two states.
+            pending=command;receivedAt=offer.received;presenting=false;
+            AgentLog.add(app,"commande","reçue : "+command.optString("action","commande"));
+            settings.edit().putString("last_command_action",command.optString("action","commande"))
+                .putString("last_command_result","en cours").apply();
+            long remaining=COMMAND_TIMEOUT_MS-(SystemClock.elapsedRealtime()-receivedAt);
+            if(remaining<=0){finishPending(false,"Commande expirée avant exécution.");return;}
+            ui.postDelayed(expiry,remaining);
+            if(incoming!=null&&!isAutonomous())incoming.waitingForApproval(command.optString("action","Action"));
+            deliverPending();
+        }catch(RuntimeException failure){
+            if(pending==offer.command)finishPending(false,"Commande interrompue : "+failure.getClass().getSimpleName());
+        }finally{
+            if(offered==offer)offered=null;
+            schedulePoll(200L);
+        }
     }
     void executeTaskStep(JSONObject command,ResultCallback cb){
         if(!cb.isActive())return;
@@ -786,21 +877,24 @@ public final class AgentClient {
         lastCommandDurationMs=Math.max(0L,SystemClock.elapsedRealtime()-receivedAt);
         String id = pending.optString("id", "");
         String action = pending.optString("action","");
-        pending = null;
-        presenting = false;
         ui.removeCallbacks(expiry);
-        if(incoming != null) incoming.approvalFinished();
-        settings.edit().putString("last_command_result",ok?"réussie":"échec : "+limit(message,180)).apply();
-        AgentLog.add(app,"commande",action+" : "+(ok?"réussie":"échec"));
-        sendResult(id, action, ok, message);
-        if(running) { ui.removeCallbacks(tick); ui.postDelayed(tick, 200L); }
+        try{
+            settings.edit().putString("last_command_result",ok?"réussie":"échec : "+limit(message,180)).apply();
+            AgentLog.add(app,"commande",action+" : "+(ok?"réussie":"échec"));
+            // Do not allow another poll until the prior receipt is durable.
+            sendResult(id, action, ok, message);
+        }finally{
+            pending=null;presenting=false;
+            schedulePoll(200L);
+            if(incoming!=null)incoming.approvalFinished();
+        }
     }
     private void sendResult(String id, String action, boolean success, String message) {
         try {
             JSONObject result=CommandResult.envelope(id,action,success,message);
-            settings.edit().putString("result_outbox",result.toString())
+            if(!settings.edit().putString("result_outbox",result.toString())
                 .putString("last_result",result.toString()).putString("last_result_id",id)
-                .remove("executing_id").commit();
+                .remove("executing_id").commit())throw new java.io.IOException("Reçu non enregistré");
             io.execute(()->{try{flushResult();}catch(Exception ignored){
                 lastError="Résultat en attente d'envoi : reconnexion automatique";
             }});
@@ -837,8 +931,11 @@ public final class AgentClient {
         HttpURLConnection c = null;
         final long requestStarted=SystemClock.elapsedRealtime();
         boolean completed=false;
+        ActiveHttp tracked=null;
         try {
             c = (HttpURLConnection)new URL(BASE+path).openConnection();
+            tracked=new ActiveHttp(c,path,requestStarted);
+            activeHttp=tracked;
             c.setConnectTimeout(10000); c.setReadTimeout(10000);
             c.setRequestMethod(method); c.setInstanceFollowRedirects(false);
             c.setRequestProperty("Accept","application/json");
@@ -857,9 +954,13 @@ public final class AgentClient {
                 ByteArrayOutputStream output=new ByteArrayOutputStream();
                 byte[] buf=new byte[4096]; int n;
                 while((n=input.read(buf))!=-1) {
+                    if(tracked.aborted.get()||SystemClock.elapsedRealtime()-requestStarted>=HTTP_DEADLINE_MS)
+                        throw new java.io.IOException("Délai HTTP dépassé");
                     output.write(buf,0,n);
                     if(output.size()>(path.equals("/agentbrowser/api/poll")?230000:48000)) throw new Exception("Réponse trop longue");
                 }
+                if(tracked.aborted.get()||SystemClock.elapsedRealtime()-requestStarted>=HTTP_DEADLINE_MS)
+                    throw new java.io.IOException("Délai HTTP dépassé");
                 JSONObject parsed=new JSONObject(new String(output.toByteArray(),StandardCharsets.UTF_8));
                 completed=true;
                 return parsed;
@@ -871,7 +972,7 @@ public final class AgentClient {
                 successfulRequests++;
                 meanRelayLatencyMs=meanRelayLatencyMs<0?elapsed:(meanRelayLatencyMs*3+elapsed)/4;
             }else failedRequests++;
-            if(c!=null)c.disconnect();
+            try{if(c!=null)c.disconnect();}finally{if(activeHttp==tracked)activeHttp=null;}
         }
     }
 }
