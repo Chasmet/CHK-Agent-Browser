@@ -99,7 +99,7 @@ public final class BackgroundBrowser implements AgentClient.CommandHandler {
         CookieManager.getInstance().setAcceptThirdPartyCookies(web,false);
         web.setWebViewClient(new WebViewClient(){
             @Override public android.webkit.WebResourceResponse shouldInterceptRequest(WebView view,WebResourceRequest request){
-                android.webkit.WebResourceResponse blocked=TorNetworkGuard.blockedOnion(request.getUrl().toString());if(blocked!=null)return blocked;
+                android.webkit.WebResourceResponse blocked=BrowserNetworkGuard.blockedOnion(request.getUrl().toString());if(blocked!=null)return blocked;
                 android.webkit.WebResourceResponse local=BrowserStreamUploader.intercept(view,request);
                 return local==null?super.shouldInterceptRequest(view,request):local;
             }
@@ -194,7 +194,7 @@ public final class BackgroundBrowser implements AgentClient.CommandHandler {
             main.postDelayed(()->confirmNavigation(web,before,deadline,cb),250L);return;
         }
         long document=BrowserWebState.documentVersion(web);
-        web.evaluateJavascript("JSON.stringify({url:location.href,ready:document.readyState})",raw->{
+        NavigationProbe.read(web,main,deadline,cb::isActive,raw->{
             if(!cb.isActive())return;
             if(!BrowserWebState.alive(web)||web!=current){cb.finish(false,"Onglet remplacé pendant la navigation.");return;}
             if(failures.containsKey(web)){cb.finish(false,failures.get(web));return;}
@@ -204,6 +204,7 @@ public final class BackgroundBrowser implements AgentClient.CommandHandler {
                     &&(ready.equals("interactive")||ready.equals("complete"))){
                     cb.finish(true,new JSONObject().put("url",web.getUrl()).put("page_loaded",true)
                         .put("ready_state",ready).put("resources_complete",BrowserWebState.loaded(web))
+                        .put("viewport",BrowserViewport.measured(app,web,page))
                         .put("visible",false).put("session_source","shared_android").toString());return;
                 }
             }catch(Exception ignored){}
@@ -218,7 +219,7 @@ public final class BackgroundBrowser implements AgentClient.CommandHandler {
             app.getSharedPreferences(PREF,Context.MODE_PRIVATE).getString("last_page",DEFAULT_URL);
         if(!BrowserPolicy.publicUrl(url))url=DEFAULT_URL;
         if(current==null){current=createWebView();tabs.add(current);}
-        if(current.getUrl()==null&&!loads.loading(current)){loads.begin(current,BrowserWebState.documentVersion(current)+1);current.loadUrl(url);}
+        if(current.getUrl()==null&&!loads.loading(current)){loads.begin(current,BrowserWebState.documentVersion(current)+1);BrowserViewport.load(app,current,url);}
     }
     public String pageUrl(){return current==null||current.getUrl()==null?"":current.getUrl();}
     public String pageTitle(){return current==null||current.getTitle()==null?"":current.getTitle();}
@@ -307,7 +308,7 @@ public final class BackgroundBrowser implements AgentClient.CommandHandler {
                 selectTab(createWebView());tabs.add(current);
             }else if(current==null){current=createWebView();tabs.add(current);}
             long before=BrowserWebState.documentVersion(current);WebView navigated=current;
-            loads.begin(current,before+1);current.loadUrl(url);saveLast(url);
+            loads.begin(current,before+1);BrowserViewport.load(app,current,url);saveLast(url);
             if(shared){startNavigationCheck(navigated,before,callback);return;}
             callback.finish(true,(resume?"Adresse du navigateur visible reprise dans un nouvel onglet MCP (état des formulaires non transféré) : ":
                 create?"Nouvel onglet "+(tabs.size()-1)+" : ":"Navigation vers ")+url);return;

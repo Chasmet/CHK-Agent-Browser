@@ -59,6 +59,14 @@ public final class ScriptChecks {
             BrowserScripts.click("\"label:Envoyer\"").getBytes("UTF-8"));
         java.nio.file.Files.write(root.resolve("rich-lyrics-type.js"),
             BrowserScripts.type("\"label:Lyrics editor\"","\"ligne 1\\nligne 2\"").getBytes("UTF-8"));
+        String lyricsSelector="\"label:Lyrics editor\"", lyricsValue="\"ligne 1\\nligne 2\"";
+        String lyricsFields="[{\"selector\":"+lyricsSelector+",\"value\":"+lyricsValue+"}]";
+        java.nio.file.Files.write(root.resolve("rich-lyrics-match.js"),
+            BrowserScripts.valueMatches(lyricsSelector,lyricsValue).getBytes("UTF-8"));
+        java.nio.file.Files.write(root.resolve("rich-lyrics-fill.js"),
+            BrowserScripts.formFields(lyricsFields,true).getBytes("UTF-8"));
+        java.nio.file.Files.write(root.resolve("rich-lyrics-verify.js"),
+            BrowserScripts.formFields(lyricsFields,false).getBytes("UTF-8"));
         java.nio.file.Files.write(root.resolve("youtube-menu-click.js"),
             BrowserScripts.click("\"label:Importer des vidéos\"").getBytes("UTF-8"));
         java.nio.file.Files.write(root.resolve("condition.js"),

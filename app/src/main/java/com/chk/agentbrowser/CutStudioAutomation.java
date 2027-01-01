@@ -69,7 +69,7 @@ public final class CutStudioAutomation {
         if (!lastSelected && (path.isEmpty() || !path.toLowerCase(Locale.ROOT).matches(".*\\.(mp4|mov|mkv|webm|m4v)$")))
             throw new IllegalArgumentException("source_path : chemin Fichiers CHK ou @last_selected.");
         int seconds = args.optInt("seconds", 0);
-        if (seconds < 1 || seconds > 600)
+        if (!args.has("segments") && (seconds < 1 || seconds > 600))
             throw new IllegalArgumentException("seconds doit etre compris entre 1 et 600.");
 
         Context app = context.getApplicationContext();
@@ -107,15 +107,8 @@ public final class CutStudioAutomation {
             duration = Long.parseLong(raw == null ? "0" : raw);
         } finally { reader.release(); }
         if (duration < 1) throw new IOException("Duree video indisponible.");
-        long start = args.has("start_ms") ? args.getLong("start_ms") : 0L;
-        long end = args.has("end_ms") && !args.isNull("end_ms") ? args.getLong("end_ms") : duration;
-        if (start < 0 || end <= start || end > duration + 50L)
-            throw new IllegalArgumentException("Plage start_ms/end_ms invalide.");
-        end = Math.min(end, duration);
-        long countLong = (end - start + seconds * 1000L - 1L) / (seconds * 1000L);
-        if (countLong < 1 || countLong > 100)
-            throw new IllegalArgumentException("Limite de 100 morceaux par demande.");
-
+        List<long[]> segments = intervals(args,duration,seconds);
+        String fingerprint=source==null?"":WorkspaceTransfer.hash(source);
         synchronized (INSTANCE) {
             if (INSTANCE.current != null) {
                 if (id.equals(INSTANCE.current.id))
@@ -141,15 +134,106 @@ public final class CutStudioAutomation {
                     .format(new Date()) + "_" + UUID.randomUUID().toString().substring(0, 8);
             String output = CutStudioStore.FOLDER + "/" + folder;
             store.mkdir(output);
-            List<long[]> segments = new ArrayList<>();
-            for (long t = start; t < end; t += seconds * 1000L)
-                segments.add(new long[]{t, Math.min(end, t + seconds * 1000L)});
             Job job = new Job(app, store, id, path, output, sourceUri, sourceName, segments);
+            JSONArray intervals=new JSONArray();
+            for(long[] pair:segments)intervals.put(new JSONArray().put(pair[0]).put(pair[1]));
+            JSONObject journal=new JSONObject().put("request_id",id).put("path",path)
+                .put("output_folder",output).put("segments",intervals).put("sha256",fingerprint);
+            if(!app.getSharedPreferences("cut_resume_v1",0).edit().putString("last",journal.toString()).commit())
+                throw new IOException("Impossible de sauvegarder le plan de découpe.");
             INSTANCE.current = job;
             INSTANCE.completed = 0;
             INSTANCE.saveStatus(job, "running", "");
             MAIN.post(() -> INSTANCE.exportNext(job));
             return INSTANCE.snapshot("running");
+        }
+    }
+
+    static List<long[]> intervals(JSONObject args,long duration,int seconds)throws Exception{
+        if(args.has("segments")){
+            if(args.has("seconds")||args.has("start_ms")||args.has("end_ms"))
+                throw new IllegalArgumentException("Choisir segments ou seconds.");
+            JSONArray parts=args.getJSONArray("segments");
+            if(parts.length()<1||parts.length()>100)throw new IllegalArgumentException("1 à 100 segments requis.");
+            List<long[]> result=new ArrayList<>();
+            for(int i=0;i<parts.length();i++){
+                JSONObject part=parts.getJSONObject(i);
+                long a=part.getLong("start_ms"),b=part.getLong("end_ms");
+                if(a<0||b<=a||b>duration||b-a>600000L)
+                    throw new IllegalArgumentException("Segment invalide à la position "+(i+1));
+                result.add(new long[]{a,b});
+            }
+            return result;
+        }
+        if(seconds<1||seconds>600)throw new IllegalArgumentException("Durée de découpe invalide.");
+        long start = args.has("start_ms") ? args.getLong("start_ms") : 0L;
+        long end = args.has("end_ms") && !args.isNull("end_ms") ? args.getLong("end_ms") : duration;
+        if (start < 0 || end <= start || end > duration + 50L)
+            throw new IllegalArgumentException("Plage start_ms/end_ms invalide.");
+        end = Math.min(end, duration);
+        long countLong = (end - start + seconds * 1000L - 1L) / (seconds * 1000L);
+        if (countLong < 1 || countLong > 100)
+            throw new IllegalArgumentException("Limite de 100 morceaux par demande.");
+
+            List<long[]> segments = new ArrayList<>();
+            for (long t = start; t < end; t += seconds * 1000L)
+                segments.add(new long[]{t, Math.min(end, t + seconds * 1000L)});
+        return segments;
+    }
+
+    static JSONObject status(Context app,String id)throws Exception{
+        synchronized(INSTANCE){
+            JSONObject record;
+            if(INSTANCE.current!=null)record=INSTANCE.snapshot("running");
+            else{
+                WorkspaceStore store=new WorkspaceStore(app);
+                if(!store.file(STATUS_PATH).exists())record=new JSONObject().put("state","idle");
+                else record=new JSONObject(FileContent.full(app,STATUS_PATH,32000));
+                if("running".equals(record.optString("state")))record.put("state","interrupted");
+            }
+            if(!id.isEmpty()&&!id.equals(record.optString("request_id")))
+                throw new IOException("Ce lot ne correspond pas au dernier découpage.");
+            return record;
+        }
+    }
+    // Only the private journal can authorise a restart. Never treat the editable
+    // cut_status.json as a source of paths or offsets.
+    static JSONObject resume(Context context,String id)throws Exception{
+        if(id.trim().isEmpty())throw new IOException("request_id requis.");
+        Context app=context.getApplicationContext();
+        synchronized(INSTANCE){
+            JSONObject state=status(app,id);
+            if(INSTANCE.current!=null||"completed".equals(state.optString("state")))return state;
+            if(!"interrupted".equals(state.optString("state"))&&!"failed".equals(state.optString("state")))
+                throw new IOException("Seul un lot en échec ou interrompu peut reprendre.");
+            JSONObject saved=new JSONObject(app.getSharedPreferences("cut_resume_v1",0).getString("last","{}"));
+            if(!id.equals(saved.optString("request_id"))||saved.optString("sha256").isEmpty())
+                throw new IOException("Aucun plan vérifiable. Utiliser une source enregistrée dans Fichiers CHK.");
+            WorkspaceStore store=new WorkspaceStore(app);
+            String path=saved.getString("path"),output=saved.getString("output_folder");
+            File source=store.file(path);
+            if(!source.isFile()||!store.file(output).isDirectory()||!saved.getString("sha256").equals(WorkspaceTransfer.hash(source)))
+                throw new IOException("Source modifiée ou dossier du lot manquant.");
+            JSONArray ranges=saved.getJSONArray("segments");
+            List<long[]> intervals=new ArrayList<>();
+            for(int i=0;i<ranges.length();i++){
+                JSONArray pair=ranges.getJSONArray(i);
+                intervals.add(new long[]{pair.getLong(0),pair.getLong(1)});
+            }
+            Job job=new Job(app,store,id,path,output,Uri.fromFile(source),source.getName(),intervals);
+            int next=state.getInt("completed");
+            if(next<0||next>intervals.size()||!output.equals(state.getString("output_folder")))
+                throw new IOException("État du lot incohérent.");
+            for(int i=0;i<intervals.size();i++){
+                File clip=new File(job.output,clipName(job,i));
+                if(i<next?(!clip.isFile()||clip.length()==0):clip.exists())
+                    throw new IOException("Lot modifié, reprise annulée pour éviter un doublon.");
+            }
+            INSTANCE.current=job;
+            INSTANCE.completed=next;
+            INSTANCE.saveStatus(job,"running","");
+            MAIN.post(()->INSTANCE.exportNext(job));
+            return INSTANCE.snapshot("running").put("resumed_at",next);
         }
     }
 
@@ -217,6 +301,13 @@ public final class CutStudioAutomation {
         }
     }
 
+    private static String clipName(Job job,int index){
+            String base = job.sourceName.replaceFirst("\\.[^.]+$", "")
+                    .replaceAll("[^A-Za-z0-9_-]", "_");
+            if (base.isEmpty()) base = "cut";
+            if (base.length() > 35) base = base.substring(0, 35);
+            return String.format(Locale.US, "%s_%02d.mp4", base, index + 1);
+    }
     private void exportNext(Job job) {
         synchronized (this) {
             if (current != job) return;
@@ -228,11 +319,7 @@ public final class CutStudioAutomation {
                 return;
             }
             long[] interval = job.segments.get(completed);
-            String base = job.sourceName.replaceFirst("\\.[^.]+$", "")
-                    .replaceAll("[^A-Za-z0-9_-]", "_");
-            if (base.isEmpty()) base = "cut";
-            if (base.length() > 35) base = base.substring(0, 35);
-            String name = String.format(Locale.US, "%s_%02d.mp4", base, completed + 1);
+            String name=clipName(job,completed);
             File destination = new File(job.output, name);
             File temporary = new File(job.output, "temp_" + UUID.randomUUID() + ".mp4");
             temp = temporary;

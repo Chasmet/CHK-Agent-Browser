@@ -13,7 +13,7 @@ public final class WorkspaceCommands {
     public static final ExecutorService IO=Executors.newSingleThreadExecutor();
     public static final Handler UI=new Handler(Looper.getMainLooper());
     private WorkspaceCommands(){}
-    public static boolean handles(String action){return action.startsWith("files_")||action.startsWith("notes_")||action.equals("workspace_status")||action.startsWith("video_editor_")||action.startsWith("media_")||action.startsWith("document_")||PublicationJobs.metadataAction(action);}
+    public static boolean handles(String action){return action.startsWith("files_")||action.startsWith("notes_")||action.equals("workspace_status")||action.equals("workspace_capabilities")||CutWorkspaceCommands.handles(action)||action.startsWith("video_editor_")||action.startsWith("media_")||action.startsWith("document_")||PublicationJobs.metadataAction(action);}
     public static void run(Context context,String action,JSONObject args,AgentClient.ResultCallback cb){
         if(!cb.isActive())return;
         Context app=context.getApplicationContext();
@@ -105,6 +105,14 @@ public final class WorkspaceCommands {
         }
         runStorage(app,action,args,cb,null);
     }
+    private static JSONObject runtimeInfo(Context app)throws Exception{
+        JSONObject out=new JSONObject().put("relay_metrics",AgentClient.get(app).relayMetrics()).put("apk_version",BuildConfig.VERSION_NAME).put("apk_code",BuildConfig.VERSION_CODE);
+        try{
+            android.content.pm.PackageInfo provider=androidx.webkit.WebViewCompat.getCurrentWebViewPackage(app);
+            if(provider!=null)out.put("webview_provider",provider.packageName).put("webview_version",provider.versionName);
+        }catch(RuntimeException unavailable){out.put("webview_version",JSONObject.NULL);}
+        return out;
+    }
     private static void runStorage(Context app,String action,JSONObject args,AgentClient.ResultCallback cb,JSONObject browserStatus){
         IO.execute(()->{try{
             if(!cb.isActive())return;
@@ -122,7 +130,15 @@ public final class WorkspaceCommands {
                 case "files_batch":result=FileOperations.batch(app,args,cb);break;
                 case "files_verify":JSONObject stat=WorkspaceTransfer.stat(s,path,true);boolean matches=!args.has("expected_sha256")||args.getString("expected_sha256").equals(stat.getString("sha256"));result=stat.put("verified",matches);if(!matches)throw new Exception("Empreinte SHA-256 différente de celle attendue");break;
                 case "files_self_test":result=WorkspaceHealth.run(app);break;
-                case "files_capabilities":result=WorkspaceCapabilities.catalog(args);break;
+                case "workspace_capabilities":
+                case "files_capabilities":
+                    result=WorkspaceCapabilities.catalog(args).put("apk_version",BuildConfig.VERSION_NAME);
+                    break;
+                case "files_archive":case "files_references":
+                    result=WorkspaceRelayFiles.run(app,action,args,cb);break;
+                case "cut_submit":case "cut_cancel":case "cut_status":
+                case "cut_planning":case "cut_schedule":case "cut_resume":
+                    result=CutWorkspaceCommands.run(app,action,args);break;
                 case "files_stat":result=WorkspaceTransfer.stat(s,path,false);break;
                 case "files_hash":result=WorkspaceTransfer.stat(s,path,true);break;
                 case "files_zip":case "files_unzip":result=WorkspaceArchive.command(app,action,args,cb);break;
@@ -137,7 +153,7 @@ public final class WorkspaceCommands {
                 case "publication_list":
                 case "publication_cancel":
                     result=PublicationJobs.command(app,action,args);break;
-                case "workspace_status":result=new JSONObject().put("storage","private_phone").put("files",true).put("background_preview_version",1).put("preview_sharing",AgentClient.get(app).isPreviewAllowed()).put("background_preview_actions","files_preview,files_render,files_inspect,files_open").put("notes",true).put("video_editor",true).put("media_inspection",true).put("media_converter",MediaConverter.deviceSupported()).put("media_converter_min_sdk",24).put("workspace_version",WorkspaceCapabilities.VERSION).put("capabilities_action","files_capabilities").put("health",WorkspaceHealth.cached(app)).put("background_service",AgentService.state(app)).put("resumable_transfers",true).put("sha256_verification",true).put("transfer_chunk_bytes",WorkspaceTransfer.UPLOAD_CHUNK).put("export_chunk_bytes",WorkspaceTransfer.CHUNK).put("archives",true).put("document_creation","pdf,docx,xlsx,pptx,json,csv,txt").put("external_roots",ExternalFiles.grants(app)).put("local2",browserStatus).put("document_reader_version",3).put("pdf_cursor",true).put("direct_https_download",true).put("storage_audit",true).put("trash_review",true).put("max_export_chunk_bytes",WorkspaceTransfer.MAX_EXPORT_CHUNK).put("pdf_text_extraction",true).put("scanned_pdf_ocr",true).put("docx_text_extraction",true).put("xlsx_value_extraction",true).put("pptx_text_extraction",true).put("image_ocr",true).put("speech_to_text",true).put("audio_languages","fr,en").put("audio_local_only",true).put("trash",true).put("revision_guard",true).put("max_remote_file_bytes",TransferLimits.MAX_FILE_BYTES).put("max_local_file_bytes",WorkspaceStore.MAX_IMPORT).put("large_files_native_stream",true).put("max_file_bytes",TransferLimits.MAX_FILE_BYTES);break;
+                case "workspace_status":result=runtimeInfo(app).put("storage","private_phone").put("files",true).put("background_preview_version",1).put("preview_sharing",AgentClient.get(app).isPreviewAllowed()).put("background_preview_actions","files_preview,files_render,files_inspect,files_open").put("notes",true).put("video_editor",true).put("media_inspection",true).put("media_converter",MediaConverter.deviceSupported()).put("media_converter_min_sdk",24).put("workspace_version",WorkspaceCapabilities.VERSION).put("capabilities_action","files_capabilities").put("health",WorkspaceHealth.cached(app)).put("background_service",AgentService.state(app)).put("resumable_transfers",true).put("sha256_verification",true).put("transfer_chunk_bytes",WorkspaceTransfer.UPLOAD_CHUNK).put("export_chunk_bytes",WorkspaceTransfer.CHUNK).put("archives",true).put("document_creation","pdf,docx,xlsx,pptx,json,csv,txt").put("external_roots",ExternalFiles.grants(app)).put("local2",browserStatus).put("document_reader_version",3).put("pdf_cursor",true).put("direct_https_download",true).put("storage_audit",true).put("trash_review",true).put("max_export_chunk_bytes",WorkspaceTransfer.MAX_EXPORT_CHUNK).put("pdf_text_extraction",true).put("scanned_pdf_ocr",true).put("docx_text_extraction",true).put("xlsx_value_extraction",true).put("pptx_text_extraction",true).put("image_ocr",true).put("speech_to_text",true).put("audio_languages","fr,en").put("audio_local_only",true).put("trash",true).put("revision_guard",true).put("max_remote_file_bytes",TransferLimits.MAX_FILE_BYTES).put("max_local_file_bytes",WorkspaceStore.MAX_IMPORT).put("large_files_native_stream",true).put("max_file_bytes",TransferLimits.MAX_FILE_BYTES);break;
                 case "document_read":result=DocumentReader.readFile(app,path,args.optInt("page",1),args.optInt("page_count",8),args.optInt("offset",0));break;
                 case "document_page":result=DocumentReader.pdfPreview(app,s.file(path),args.optInt("page",0));break;
                 case "media_model_status":result=MediaTranscriber.modelStatus(app);break;
@@ -197,7 +213,7 @@ public final class WorkspaceCommands {
                     result=new JSONObject().put("deleted",true).put("notes_preserved",true);break;
                 case "notes_move":result=s.moveNote(args.getString("id"),args.getString("folder_id"),args.getInt("revision"));break;
                 case "notes_read":result=s.note(args.getString("id"));break;
-                case "notes_save":result=s.saveNote(args.optString("id",""),args.getString("title"),args.getString("body"),args.optString("source_url",""),args.optBoolean("pinned",false),args.optInt("revision",0),args.has("folder_id")?args.optString("folder_id"):null);break;
+                case "notes_save":result=saveNote(s,args);break;
                 case "notes_trash":s.deleteNote(args.getString("id"),true,args.getInt("revision"));result=new JSONObject().put("trashed",true);break;
                 case "notes_restore":s.deleteNote(args.getString("id"),false,args.getInt("revision"));result=new JSONObject().put("restored",true);break;
                 case "notes_export":JSONObject n=s.note(args.getString("id"));result=s.writeText(path,"# "+n.getString("title")+"\n\n"+n.getString("body")+"\n\n"+n.getString("source_url"),false);break;
@@ -206,6 +222,17 @@ public final class WorkspaceCommands {
             AgentLog.add(app,"WORKSPACE",action+" · résultat confirmé");
             finish(cb,true,result.toString());
         }catch(Exception e){AgentLog.add(app,"WORKSPACE",action+" · échec · "+e.getClass().getSimpleName());finish(cb,false,e.getMessage()==null?"Opération impossible":e.getMessage());}});
+    }
+    static JSONObject saveNote(WorkspaceStore store,JSONObject args)throws Exception{
+        String id=args.optString("id","");
+        // A text-only edit must preserve optional metadata. Keep the caller's
+        // revision so a concurrent edit still fails the SQLite update guard.
+        JSONObject prior=!id.isEmpty()&&(args.isNull("source_url")||args.isNull("pinned"))
+                ?store.note(id):null;
+        String source=args.isNull("source_url")?(prior==null?"":prior.getString("source_url")):args.getString("source_url");
+        boolean pinned=args.isNull("pinned")?(prior!=null&&prior.getBoolean("pinned")):args.getBoolean("pinned");
+        return store.saveNote(id,args.getString("title"),args.getString("body"),source,pinned,
+                args.optInt("revision",0),args.isNull("folder_id")?null:args.getString("folder_id"));
     }
     private static void finish(AgentClient.ResultCallback cb,boolean ok,String text){UI.post(()->cb.finish(ok,text));}
 }

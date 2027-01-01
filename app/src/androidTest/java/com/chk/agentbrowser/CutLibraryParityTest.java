@@ -13,6 +13,39 @@ import static org.junit.Assert.*;
 /** Regression: library organization cannot lose videos or orphan scheduled reminders. */
 @RunWith(AndroidJUnit4.class)
 public final class CutLibraryParityTest {
+    @Test public void privateTrashRestoresNamesWithoutExposingHiddenPaths() throws Exception {
+        Context ctx=InstrumentationRegistry.getInstrumentation().getTargetContext();
+        File root=new File(ctx.getCacheDir(),"cut_"+UUID.randomUUID());
+        File folder=new File(root,"néons__ville");
+        File video=new File(folder,"clip__01.mp4");
+        assertTrue(folder.mkdirs());
+        File trash=CutStudioLibraryActivity.trashDirectory(root,true);
+        File moved=null;
+        try{
+            assertTrue(trash.isDirectory());
+            assertEquals(trash,CutStudioLibraryActivity.trashDirectory(root,false));
+            try{
+                WorkspacePaths.resolve(root,".trash",false);
+                fail("Hidden directories must remain inaccessible from MCP");
+            }catch(java.io.IOException expected){}
+            assertTrue(video.createNewFile());
+            String tag=CutStudioLibraryActivity.trashTag(video);
+            moved=new File(trash,"123_"+tag);
+            assertTrue(video.renameTo(moved));
+            String name=CutStudioLibraryActivity.restorePath(tag);
+            assertEquals("néons__ville/clip__01.mp4",name);
+            assertTrue(moved.renameTo(WorkspacePaths.resolve(root,name,false)));
+            assertTrue(video.isFile());
+            assertEquals(folder.getName(),CutStudioLibraryActivity.restorePath(CutStudioLibraryActivity.trashTag(folder)));
+            assertEquals("ancienne/01.mp4",CutStudioLibraryActivity.restorePath("F__ancienne__01.mp4"));
+            assertNull(CutStudioLibraryActivity.restorePath("V2__..__01.mp4"));
+            assertNull(CutStudioLibraryActivity.restorePath("V100__bad"));
+        }finally{
+            if(moved!=null)moved.delete();
+            video.delete();folder.delete();trash.delete();root.delete();
+        }
+    }
+
     @Test public void collectionsNotesTrackingSurviveRecreation() throws Exception {
         Context ctx=InstrumentationRegistry.getInstrumentation().getTargetContext();
         CutLibraryState library=new CutLibraryState(ctx);

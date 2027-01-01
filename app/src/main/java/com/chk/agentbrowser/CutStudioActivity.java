@@ -232,7 +232,7 @@ public final class CutStudioActivity extends Activity {
             File[] all=dir.listFiles();if(all==null)throw new IllegalStateException("Dossier illisible");
             List<File> entries=new ArrayList<>();
             for(File f:all)
-                if(f.isDirectory()||(f.isFile()&&f.getName().toLowerCase(Locale.ROOT).endsWith(".mp4")))
+                if(!f.getName().startsWith(".")&&(f.isDirectory()||(f.isFile()&&f.getName().toLowerCase(Locale.ROOT).endsWith(".mp4"))))
                     entries.add(f);
             java.util.Collections.sort(entries,(a,b)->a.isDirectory()==b.isDirectory()?
                 a.getName().compareToIgnoreCase(b.getName()):(a.isDirectory()?-1:1));
@@ -364,7 +364,7 @@ public final class CutStudioActivity extends Activity {
                 if(folders!=null){
                     java.util.Arrays.sort(folders,(a,b)->Long.compare(b.lastModified(),a.lastModified()));
                     for(File folder:folders){
-                        if(!folder.isDirectory())continue;
+                        if(!folder.isDirectory()||folder.getName().startsWith("."))continue;
                         File[] files=folder.listFiles();
                         int number=0;
                         if(files!=null)for(File mp4:files)

@@ -22,6 +22,7 @@ import java.util.UUID;
  * editor snapshot used by the older MCP commands.
  */
 final class StudioProjectLibrary {
+    static final int MAX_PROJECT_BYTES=250_000;
     private static final String ACTIVE="video_editor_project.json";
     private static final String LIBRARY="studio_projects";
     private static final String TRASH="studio_projects_trash";
@@ -68,7 +69,8 @@ final class StudioProjectLibrary {
     }
     private static JSONObject read(File source)throws Exception{
         try(FileInputStream recovered=new AtomicFile(source).openRead()){ /* restore a legacy interrupted write first */ }
-        if(!source.isFile()||source.length()==0||source.length()>250000)throw new java.io.IOException("Projet absent ou illisible");
+        // Older versions wrote indented JSON after checking compact character counts.
+        if(!source.isFile()||source.length()==0||source.length()>1_000_000L)throw new java.io.IOException("Projet absent ou illisible");
         byte[] bytes=new byte[(int)source.length()];
         try(FileInputStream in=new FileInputStream(source)){
             int pos=0,n;
@@ -77,12 +79,20 @@ final class StudioProjectLibrary {
         }
         return new JSONObject(new String(bytes,StandardCharsets.UTF_8));
     }
+    static byte[] projectBytes(JSONObject value)throws java.io.IOException{
+        byte[] bytes=value.toString().getBytes(StandardCharsets.UTF_8);
+        if(bytes.length>MAX_PROJECT_BYTES)throw new java.io.IOException("Projet Studio supérieur à 250 000 octets UTF-8.");
+        return bytes;
+    }
     private static void write(File path,JSONObject value)throws Exception{
+        write(path,projectBytes(value));
+    }
+    private static void write(File path,byte[] bytes)throws Exception{
         AtomicFile safe=new AtomicFile(path);
         FileOutputStream out=null;
         try{
             out=safe.startWrite();
-            out.write(value.toString(2).getBytes(StandardCharsets.UTF_8));
+            out.write(bytes);
             safe.finishWrite(out);
         }catch(Exception e){
             if(out!=null)safe.failWrite(out);
@@ -100,9 +110,10 @@ final class StudioProjectLibrary {
         p.put("project_id",id);
         p.put("created_at",current.optLong("created_at",System.currentTimeMillis()));
         p.put("updated_at",System.currentTimeMillis());
+        byte[] bytes=projectBytes(p);
         recordHistory(app,current);
-        write(entry(app,id,false),p);
-        write(new File(app.getFilesDir(),ACTIVE),p);
+        write(entry(app,id,false),bytes);
+        write(new File(app.getFilesDir(),ACTIVE),bytes);
     }
     /** Undo and legacy whole-project saves must not forget an already executed request. */
     private static void retainReceipts(JSONObject current,JSONObject next)throws Exception{
@@ -117,7 +128,12 @@ final class StudioProjectLibrary {
         JSONObject h=file.exists()?StudioAutomation.read(file):new JSONObject();
         JSONArray undo=h.optJSONArray("undo");if(undo==null)undo=new JSONArray();undo.put(new JSONObject(before.toString()));
         while(undo.length()>30)undo.remove(0);
-        h.put("undo",undo).put("redo",new JSONArray());StudioAutomation.write(file,h);
+        h.put("undo",undo).put("redo",new JSONArray());
+        // A 30-step history can exceed StudioAutomation's 6 MB read/write limit.
+        int bytes=h.toString().getBytes(StandardCharsets.UTF_8).length;
+        while(bytes>6_000_000&&undo.length()>1)
+            bytes-=undo.remove(0).toString().getBytes(StandardCharsets.UTF_8).length+1;
+        StudioAutomation.write(file,h);
     }
     static JSONObject history(Context app,boolean forward)throws Exception{
         JSONObject current=active(app);File file=historyFile(app,current.getString("project_id"));
@@ -127,8 +143,9 @@ final class StudioProjectLibrary {
         VideoEditorEngine.get().validate(app,previous);source.remove(source.length()-1);target.put(current);
         retainReceipts(current,previous);
         previous.put("revision",current.optInt("revision")+1).put("updated_at",System.currentTimeMillis());
+        byte[] bytes=projectBytes(previous);
         h.put(from,source).put(to,target);StudioAutomation.write(file,h);
-        write(entry(app,previous.getString("project_id"),false),previous);write(new File(app.getFilesDir(),ACTIVE),previous);return previous;
+        write(entry(app,previous.getString("project_id"),false),bytes);write(new File(app.getFilesDir(),ACTIVE),bytes);return previous;
     }
     static JSONObject create(Context app,JSONObject value)throws Exception{
         JSONObject before=active(app);

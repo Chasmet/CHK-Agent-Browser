@@ -25,7 +25,12 @@ final class BrowserSiteSettings {
         CookieManager.getInstance().setAcceptThirdPartyCookies(web,prefs.getBoolean(host+":cookies",google));
         if(prefs.contains(host+":desktop")||APPLIED.containsKey(web)||BrowserViewport.hasOverride(web,url)){
             boolean desktop=BrowserViewport.desktop(app,web,url);
-            String agent=desktop?DESKTOP:WebSettings.getDefaultUserAgent(app);
+            String normal=WebSettings.getDefaultUserAgent(app);
+            String agent=normal;
+            if(desktop){
+                java.util.regex.Matcher chrome=java.util.regex.Pattern.compile("Chrome/([0-9]{2,4})[.]").matcher(normal);
+                agent=chrome.find()?DESKTOP.replace("Chrome/130.","Chrome/"+chrome.group(1)+"."):DESKTOP;
+            }
             if(!agent.equals(web.getSettings().getUserAgentString()))web.getSettings().setUserAgentString(agent);
             if(desktop)APPLIED.put(web,true);else APPLIED.remove(web);
         }

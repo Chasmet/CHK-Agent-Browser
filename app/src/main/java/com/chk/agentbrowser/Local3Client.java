@@ -173,7 +173,7 @@ public final class Local3Client {
             .put("max_file_bytes",TransferLimits.MAX_FILE_BYTES).put("max_tabs",BrowserPolicy.MAX_TABS)
             .put("active_transport_tasks",inFlight.size()).put("max_transport_tasks",4).put("input_timeout_ms",45000)
             .put("agent_control",AgentControl.capabilities())
-            .put("agent_hearing",AgentHearing.capabilities()).put("studio_transport","desktop / tool=studio / operation=capabilities").put("tor_transport","desktop / tool=tor / operation=capabilities").put("tor_integrated_min_api",29)
+            .put("agent_hearing",AgentHearing.capabilities()).put("studio_transport","desktop / tool=studio / operation=capabilities")
             .put("previews_allowed",AgentClient.get(app).isPreviewAllowed())
             .put("android_space_transport","desktop / tool=android_space / operation=native_status|native_create|native_list_apps|native_launch|native_observe|native_tap|native_swipe|native_key|native_text|native_release")
             .put("production_transport","desktop / tool=production / operation=capabilities").put("production_protocol",1)

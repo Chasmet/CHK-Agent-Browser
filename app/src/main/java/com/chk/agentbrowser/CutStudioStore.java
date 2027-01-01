@@ -29,10 +29,32 @@ public final class CutStudioStore {
             return new JSONArray(raw);
         } catch(Exception e) { return new JSONArray(); }
     }
+    // The display fallback above must never become the input of a write:
+    // a damaged preference would otherwise replace every reminder with an empty list.
+    private static JSONArray readForUpdate(Context context) throws java.io.IOException {
+        try {
+            String raw=context.getSharedPreferences(PREFS,Context.MODE_PRIVATE).getString(KEY,"[]");
+            org.json.JSONTokener parser=new org.json.JSONTokener(raw);
+            JSONArray entries=new JSONArray(parser);
+            if(parser.nextClean()!=0)throw new org.json.JSONException("Données supplémentaires");
+            for(int i=0;i<entries.length();i++){
+                if(!(entries.getJSONObject(i).opt("id") instanceof String)||entries.getJSONObject(i).optString("id","").trim().isEmpty())
+                    throw new org.json.JSONException("Identifiant absent");
+            }
+            return entries;
+        }catch(org.json.JSONException|ClassCastException error){
+            throw new java.io.IOException("Planning Cut illisible. Modification annulée, données conservées.",error);
+        }
+    }
+    static synchronized JSONArray planning(Context context) throws java.io.IOException {
+        return readForUpdate(context);
+    }
     public static synchronized void save(Context context, JSONObject entry) throws Exception {
-        if (!entry.has("id")) entry.put("id", UUID.randomUUID().toString());
+        if (entry.isNull("id")) entry.put("id", UUID.randomUUID().toString());
+        if (!(entry.opt("id") instanceof String)||entry.getString("id").trim().isEmpty())
+            throw new IllegalArgumentException("Identifiant de programmation invalide");
         validate(context, entry);
-        JSONArray old = all(context), next = new JSONArray();
+        JSONArray old = readForUpdate(context), next = new JSONArray();
         for (int i=0;i<old.length();i++) {
             JSONObject item=old.optJSONObject(i);
             if(item!=null&&!entry.optString("id").equals(item.optString("id"))) next.put(item);
@@ -42,7 +64,7 @@ public final class CutStudioStore {
         alarm(context,entry);
     }
     public static synchronized void remove(Context context,String id) throws Exception {
-        JSONArray old=all(context),next=new JSONArray();
+        JSONArray old=readForUpdate(context),next=new JSONArray();
         for(int i=0;i<old.length();i++){
             JSONObject item=old.optJSONObject(i);
             if(item==null)continue;
@@ -52,7 +74,7 @@ public final class CutStudioStore {
         cancel(context,id);
     }
     public static synchronized void published(Context context,String id,boolean done) throws Exception {
-        JSONArray entries=all(context);
+        JSONArray entries=readForUpdate(context);
         for(int i=0;i<entries.length();i++){
             JSONObject item=entries.optJSONObject(i);
             if(item!=null&&id.equals(item.optString("id"))){
@@ -68,7 +90,7 @@ public final class CutStudioStore {
      * Preserves IDs, timestamps, accounts, metadata and published flags.
      */
     public static synchronized void rewritePaths(Context context,String previous,String next) throws Exception {
-        JSONArray entries=all(context);
+        JSONArray entries=readForUpdate(context);
         boolean changed=false;
         for(int i=0;i<entries.length();i++){
             JSONObject item=entries.optJSONObject(i);
@@ -86,7 +108,7 @@ public final class CutStudioStore {
      * reminders instead of keeping publication cards with broken source paths.
      */
     public static synchronized void removeForPath(Context context,String path) throws Exception {
-        JSONArray entries=all(context), retained=new JSONArray();
+        JSONArray entries=readForUpdate(context), retained=new JSONArray();
         List<String> removed=new ArrayList<>();
         for(int i=0;i<entries.length();i++){
             JSONObject item=entries.optJSONObject(i);
@@ -123,7 +145,7 @@ public final class CutStudioStore {
             throw new IllegalArgumentException("Entre 1 et 25 programmations par envoi");
         JSONArray incoming=new JSONArray(), identifiers=new JSONArray();
         java.util.HashSet<String> ids=new java.util.HashSet<>();
-        JSONArray previous=all(context);
+        JSONArray previous=readForUpdate(context);
         for(int i=0;i<requests.length();i++){
             JSONObject request=requests.getJSONObject(i);
             if(request.optBoolean("published",false))

@@ -58,7 +58,8 @@ public final class VideoEditorEngine {
     private Transformer transformer;
     private final Object exportLock=new Object();
     private volatile long exportGeneration;
-    private File activeOutput, finalOutput;
+    private File activeOutput, pending;
+    private volatile boolean restarting;
     private Context app;
 
     private VideoEditorEngine(){}
@@ -69,7 +70,15 @@ public final class VideoEditorEngine {
         Context application=context.getApplicationContext();
         if(StudioAutomation.handles(action)){StudioAutomation.command(application,action,args,cb);return;}
         if("video_editor_status".equals(action)){
-            MAIN.post(()->cb.completed(true,status().toString()));return;
+            MAIN.post(()->{
+                JSONObject current=status();
+                if("idle".equals(current.optString("state"))&&pendingFile(application).isFile()){
+                    try{current.put("state","interrupted").put("resume_mode","restart_from_zero")
+                        .put("resume_requires_validation",true);}
+                    catch(org.json.JSONException ex){cb.completed(false,ex.getMessage());return;}
+                }
+                cb.completed(true,current.toString());
+            });return;
         }
         if("video_editor_verify_output".equals(action)){
             DISK.execute(()->{
@@ -78,17 +87,58 @@ public final class VideoEditorEngine {
             });
             return;
         }
-        if("video_editor_export".equals(action)){
+        boolean resume="video_editor_resume".equals(action);
+        if("video_editor_export".equals(action)||resume){
+            if(resume&&(args.has("project")||args.optBoolean("replace",false))){
+                cb.completed(false,"La reprise exige le projet ouvert et une destination libre, sans remplacement.");
+                return;
+            }
             MAIN.post(()->{
                 if("running".equals(state)||"preparing".equals(state)){cb.completed(false,"Un export est déjà actif");return;}
-                final long ticket; synchronized(exportLock){ticket=++exportGeneration;state="preparing";error="";percent=0;}
-                DISK.execute(()->{try{
-                    JSONObject project=args.has("project")?new JSONObject(args.getJSONObject("project").toString()):load(application);validate(application,project);
-                    if(project.getJSONArray("clips").length()==0)throw new IllegalArgumentException("Ajoute une vidéo avant d’exporter");
-                    project.put("_export_source_hashes",StudioAutomation.fingerprints(application,project));
-                    Composition composition=composition(application,project,new AgentClient.ResultCallback(){public void finish(boolean ok,String text){}public boolean isActive(){return ticket==exportGeneration&&state.equals("preparing");}});
-                    MAIN.post(()->{if(ticket!=exportGeneration||!"preparing".equals(state)){cb.completed(false,"Export annulé");return;}startExport(application,project,composition,args.optBoolean("replace",false),ticket,cb);});
-                }catch(Exception ex){synchronized(exportLock){if(ticket==exportGeneration){state="failed";error=ex.getMessage();}}cb.completed(false,ex.getMessage());}});
+                if(resume&&!pendingFile(application).isFile()){
+                    cb.completed(false,"Aucun export direct interrompu. Pour une file, utiliser video_editor_queue_resume.");
+                    return;
+                }
+                final long ticket;
+                synchronized(exportLock){
+                    ticket=++exportGeneration;state="preparing";error="";percent=0;
+                    activeOutput=null;lastOutput="";restarting=resume;
+                }
+                DISK.execute(()->{
+                    try{
+                        boolean direct=!args.has("project");
+                        JSONObject project=direct?load(application):new JSONObject(args.getJSONObject("project").toString());
+                        validate(application,project);
+                        if(project.getJSONArray("clips").length()==0)throw new IllegalArgumentException("Ajoute une vidéo avant d’exporter");
+                        File destination=new WorkspaceStore(application).file(project.getString("output"));
+                        boolean replace=!resume&&args.optBoolean("replace",false);
+                        if(destination.exists()&&!replace)throw new IllegalStateException("Destination déjà occupée. Vérifie le MP4 existant avant tout nouvel export.");
+                        JSONObject sources=StudioAutomation.fingerprints(application,project);
+                        // Queue jobs have independent snapshots and their own recovery protocol.
+                        JSONObject checkpoint=direct?checkpoint(project,sources,destination):null;
+                        if(ticket!=exportGeneration)throw new IllegalStateException("Export annulé");
+                        if(resume)checkResume(application,checkpoint);
+                        synchronized(exportLock){
+                            if(ticket!=exportGeneration)throw new IllegalStateException("Export annulé");
+                            if(direct){
+                                StudioAutomation.write(pendingFile(application),checkpoint);
+                                pending=pendingFile(application);
+                            }
+                        }
+                        project.put("_export_source_hashes",sources);
+                        Composition composition=composition(application,project,new AgentClient.ResultCallback(){
+                            public void finish(boolean ok,String text){}
+                            public boolean isActive(){return ticket==exportGeneration&&state.equals("preparing");}
+                        });
+                        MAIN.post(()->{
+                            if(ticket!=exportGeneration||!"preparing".equals(state)){cb.completed(false,"Export annulé");return;}
+                            startExport(application,project,composition,replace,ticket,checkpoint,cb);
+                        });
+                    }catch(Exception ex){
+                        synchronized(exportLock){if(ticket==exportGeneration){clearPending();state="failed";error=ex.getMessage();}}
+                        cb.completed(false,ex.getMessage());
+                    }
+                });
             });return;
         }
         if("video_editor_cancel".equals(action)){
@@ -98,6 +148,7 @@ public final class VideoEditorEngine {
                         exportGeneration++;
                         if(transformer!=null)transformer.cancel();transformer=null;state="cancelled";
                         if(activeOutput!=null)activeOutput.delete();
+                        clearPending();
                     }
                 }
                 cb.completed(true,status().toString());
@@ -156,11 +207,41 @@ public final class VideoEditorEngine {
         if("running".equals(state)||"preparing".equals(state))
             throw new IllegalStateException("Export en cours : attends la fin avant de changer de projet");
     }
-        public JSONObject status(){
+    // Only an uncompleted active-project export can be recovered. The private
+    // checkpoint contains hashes, never a copy of the user's source media.
+    static File pendingFile(Context app){
+        return new File(app.getNoBackupFilesDir(),"studio_pending_export.json");
+    }
+    static JSONObject checkpoint(JSONObject project,JSONObject sources,File destination)throws Exception{
+        return new JSONObject().put("project_id",project.getString("project_id"))
+            .put("revision",project.getInt("revision")).put("project_hash",StudioMcp.fingerprint(project))
+            .put("sources_hash",StudioMcp.fingerprint(sources)).put("output",project.getString("output"))
+            .put("destination_hash",AgentVision.digest(destination.getCanonicalPath()))
+            .put("render_id",java.util.UUID.randomUUID().toString());
+    }
+    private static void checkResume(Context context,JSONObject current)throws Exception{
+        JSONObject old=StudioAutomation.read(pendingFile(context));
+        String id=old.getString("render_id");
+        if(!java.util.UUID.fromString(id).toString().equals(id))throw new IllegalStateException("Journal de rendu invalide");
+        for(String key:new String[]{"project_id","revision","project_hash","output","destination_hash","sources_hash"}){
+            if(!current.get(key).equals(old.get(key)))
+                throw new IllegalStateException("Reprise refusée, projet ou médias modifiés ("+key+").");
+        }
+        // Only discard the hidden staging file tied to this exact operation.
+        File destination=new WorkspaceStore(context).file(current.getString("output"));
+        File partial=new File(destination.getParentFile(),".render-"+id+".mp4");
+        if(partial.exists()&&(!partial.isFile()||!partial.delete()))
+            throw new IllegalStateException("Rendu temporaire inaccessible");
+    }
+    private void clearPending(){
+        if(pending!=null){new android.util.AtomicFile(pending).delete();pending=null;}
+    }
+    public JSONObject status(){
         JSONObject o=new JSONObject();
         try{o.put("state",state).put("progress_percent",percent)
            .put("error",error).put("output",lastOutput)
            .put("background_protected",VideoExportService.active()||(app!=null&&AgentClient.get(app).isEnabled())).put("editing_local",true).put("engine","androidx.media3.transformer");
+           if(restarting)o.put("resume_mode","restart_from_zero").put("restart_from_ms",0);
            if("running".equals(state)&&transformer!=null&&Looper.myLooper()==Looper.getMainLooper()){
                ProgressHolder h=new ProgressHolder();
                int result=transformer.getProgress(h);
@@ -173,8 +254,12 @@ public final class VideoEditorEngine {
     }
     /** Read-only verification of the MP4 on the phone; survives activity/process restart. */
     public JSONObject verifyOutput(Context context)throws Exception{
+        if(pendingFile(context).isFile()||(restarting&&!"completed".equals(state)))
+            return new JSONObject().put("valid",false).put("reason","Export non confirmé. Consulte son état avant de vérifier le MP4.");
         File record=new File(context.getFilesDir(),"video_last_export.json");
         JSONObject project=record.isFile()?readProject(record):load(context);
+        if(restarting&&(!record.isFile()||!lastOutput.equals(project.optString("output"))||!error.isEmpty()))
+            return new JSONObject().put("valid",false).put("reason","Historique de la reprise non confirmé.");
         return verifyProjectOutput(context,project);
     }
     JSONObject verifyProjectOutput(Context context,JSONObject project)throws Exception{
@@ -365,7 +450,7 @@ public final class VideoEditorEngine {
         return StudioProjectLibrary.active(context);
     }
     private JSONObject readProject(File f)throws Exception{
-        if(f.length()>200000)throw new IllegalStateException("Projet trop grand");
+        if(f.length()>1_000_000)throw new IllegalStateException("Projet trop grand");
         byte[] bytes=new byte[(int)f.length()];
         try(FileInputStream in=new FileInputStream(f)){
             int read=0,n;while(read<bytes.length&&(n=in.read(bytes,read,bytes.length-read))>0)read+=n;
@@ -379,7 +464,7 @@ public final class VideoEditorEngine {
     private void persistNamed(Context app,String name,JSONObject project)throws Exception{
         File output=new File(app.getFilesDir(),name),tmp=new File(app.getFilesDir(),name+".tmp");
         try(FileOutputStream out=new FileOutputStream(tmp)){
-            out.write(project.toString(2).getBytes(StandardCharsets.UTF_8));
+            out.write(project.toString().getBytes(StandardCharsets.UTF_8));
             out.getFD().sync();
         }
         if(!tmp.renameTo(output))throw new IllegalStateException("Sauvegarde impossible");
@@ -419,7 +504,7 @@ public final class VideoEditorEngine {
         validate(app,p);return p;
     }
     public void validate(Context context,JSONObject p)throws Exception{
-        if(p.toString().length()>240000)throw new IllegalArgumentException("Projet trop volumineux");
+        if(p.toString().getBytes(StandardCharsets.UTF_8).length>240_000)throw new IllegalArgumentException("Projet trop volumineux (240 000 octets UTF-8 maximum)");
         String aspect=p.optString("aspect_ratio","source");
         String layout=p.optString("aspect_mode","crop");
         ratio(aspect);
@@ -706,14 +791,15 @@ public final class VideoEditorEngine {
         double angle=Math.toRadians(first.optDouble("rotation",0));double w=width;width=Math.abs(Math.cos(angle))*w+Math.abs(Math.sin(angle))*height;height=Math.abs(Math.sin(angle))*w+Math.abs(Math.cos(angle))*height;
         double ratio=width/height;if(Double.isNaN(ratio)||Double.isInfinite(ratio)||ratio<=0)throw new IllegalArgumentException("Dimensions de sortie invalides");return (float)ratio;
     }
-    private void startExport(Context context,JSONObject project,Composition composition,boolean replace,long ticket,Done callback){
+    private void startExport(Context context,JSONObject project,Composition composition,boolean replace,long ticket,JSONObject checkpoint,Done callback){
         try{
             WorkspaceStore store=new WorkspaceStore(context);String output=project.getString("output");
             File destination=store.file(output);
             if(destination.exists()&&!replace)throw new IllegalArgumentException("Une vidéo porte déjà ce nom. Choisis Remplacer ou Nouvelle copie dans Studio.");
             // Render beside the destination and preserve the previous completed file on failure.
-            File partial=new File(destination.getParentFile(),".render-"+java.util.UUID.randomUUID()+".mp4");
-            app=context;activeOutput=partial;finalOutput=destination;lastOutput=output;error="";percent=0;state="running";
+            String renderId=checkpoint==null?java.util.UUID.randomUUID().toString():checkpoint.getString("render_id");
+            File partial=new File(destination.getParentFile(),".render-"+renderId+".mp4");
+            app=context;activeOutput=partial;lastOutput=output;error="";percent=0;state="running";
             // Encode portrait frames physically upright (1080x1920), not landscape
             // H.264 with a 90-degree display matrix. The previous default confused
             // clients that inspect raw track dimensions instead of rotation tags.
@@ -758,28 +844,31 @@ public final class VideoEditorEngine {
                                     +visual.getJSONArray("black_video_segments")
                                     +" (luminosité "+visual.getJSONArray("frame_samples")
                                     +"). L'ancien clip est conservé.");
+                            if(restarting&&checkpoint!=null&&(!checkpoint.getString("project_hash").equals(StudioMcp.fingerprint(load(context)))
+                                ||!checkpoint.getString("destination_hash").equals(AgentVision.digest(store.file(output).getCanonicalPath()))))
+                                throw new IllegalStateException("Le projet ou la destination a changé pendant la reprise");
                             synchronized(exportLock){
                                 if(ticket!=exportGeneration||!"running".equals(state)){partial.delete();return;}
-                                if((!replace&&destination.exists())||!partial.renameTo(destination))
-                                    throw new IllegalStateException("Impossible de finaliser le MP4");
+                                if(!replace)WorkspaceImportCheck.publish(partial,destination);
+                                else if(!partial.renameTo(destination))throw new IllegalStateException("Impossible de finaliser le MP4");
                                 try{persistNamed(context,"video_last_export.json",project);}
                                 catch(Exception ex){error="MP4 créé ; historique du rendu non sauvegardé";}
-                                state="completed";percent=100;
+                                clearPending();state="completed";percent=100;
                             }
                         }catch(Exception ex){
-                            synchronized(exportLock){if(ticket==exportGeneration){state="failed";error=ex.getMessage();}}
+                            synchronized(exportLock){if(ticket==exportGeneration){clearPending();state="failed";error=ex.getMessage();}}
                             partial.delete();
                         }
                     });
                  }
                  @Override public void onError(Composition c,ExportResult result,ExportException e){
                     if(ticket!=exportGeneration){partial.delete();return;}
-                    android.util.Log.e("ChkVideoExport","Échec du rendu MP4",e);state="failed";error=e.getMessage()==null?e.getClass().getSimpleName():e.getMessage();
+                    android.util.Log.e("ChkVideoExport","Échec du rendu MP4",e);clearPending();state="failed";error=e.getMessage()==null?e.getClass().getSimpleName():e.getMessage();
                     partial.delete();transformer=null;
                  }
                }).build();
             if(!VideoExportService.start(context)&&!AgentClient.get(context).isEnabled())throw new IllegalStateException("Ouvre Studio sur le téléphone pour démarrer un export protégé");
             transformer.start(composition,partial.getAbsolutePath());callback.completed(true,status().toString());
-        }catch(Exception e){state="failed";error=e.getMessage();callback.completed(false,error);}
+        }catch(Exception e){clearPending();state="failed";error=e.getMessage();callback.completed(false,error);}
     }
 }

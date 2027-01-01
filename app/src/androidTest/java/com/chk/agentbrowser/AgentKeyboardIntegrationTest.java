@@ -201,6 +201,26 @@ public final class AgentKeyboardIntegrationTest {
         assertEquals("\"\"",js("document.getElementById('caption').textContent"));assertEquals("0",js("document.querySelectorAll('#caption [contenteditable=false]').length"));
         assertEquals("2",js("window.editorInputs"));
     }
+    @Test public void iframeEditorUsesOneLogicalLinePerParagraph()throws Exception{
+        load("<body id='ready'><iframe id='frame' srcdoc=\"<body id='tinymce' contenteditable='true' aria-label='Légende'><p>Été 📝</p><p><br></p><p>Suite</p></body>\"></iframe></body>");
+        String doc="document.getElementById('frame').contentDocument";
+        for(int i=0;i<30&&!"true".equals(js("!!"+doc+".getElementById('tinymce')"));i++)Thread.sleep(100);
+        JSONObject state=webState(),field=control(state,"Légende");
+        assertEquals("Été 📝\n\nSuite",field.getString("value"));
+        Reply selected=webCall(command("select",state,field).put("start",7).put("end",12));
+        assertTrue(selected.text,selected.ok);
+        assertEquals("\"Suite\"",js(doc+".getSelection().toString()"));
+        String text="Été CHK #Test ✨\nLigne 2";
+        Reply typed=webCall(command("replace",state,field).put("text",text));
+        assertTrue(typed.text,typed.ok);
+        assertEquals(text,control(webState(),"Légende").getString("value"));
+        String selector=JSONObject.quote("#tinymce");
+        assertEquals("true",js(BrowserScripts.valueMatches(selector,JSONObject.quote(text))));
+        assertEquals("false",js(BrowserScripts.valueMatches(selector,JSONObject.quote(text.replace("\n","")))));
+        String next="Première ligne\nDeuxième ligne";
+        assertEquals("\"Saisie effectuée\"",js(BrowserScripts.type(selector,JSONObject.quote(next))));
+        assertEquals(next,control(webState(),"Légende").getString("value"));
+    }
     @Test public void unsupportedRichCommandNeverMutatesFrameworkDom()throws Exception{
         load("<body id='ready'><div contenteditable='true' aria-label='Légende'><b>intact</b></div><script>document.execCommand=function(){return false;};</script></body>");
         JSONObject state=webState();Reply result=webCall(command("replace",state,control(state,"Légende")).put("text","nouveau"));

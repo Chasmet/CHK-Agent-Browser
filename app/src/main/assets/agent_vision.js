@@ -156,7 +156,7 @@
     text:raw.slice(0,4000),progress_text:progressText(scope,raw),
     observation_scope:activeDialog?'dialog':'document',
     controls,cards,scrollables,controls_truncated:truncated||controls.length===120,
-    cards_truncated:cards.length===32,css_width:vw,css_height:vh,viewport_x:vx,viewport_y:vy,
+    cards_truncated:cards.length===32,css_width:vw,css_height:vh,client_width:document.documentElement?document.documentElement.clientWidth:0,viewport_x:vx,viewport_y:vy,
     scroll_x:scrollX,scroll_y:scrollY,url:location.href,
     observed_duration_ms:Math.round(performance.now()-started)
   });

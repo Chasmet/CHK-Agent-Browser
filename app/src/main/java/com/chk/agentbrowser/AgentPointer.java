@@ -32,7 +32,7 @@ final class AgentPointer {
             View root=AgentVision.target(p,web);String revision=AgentVision.guard(root,p);
             String gesture=p.optString("gesture","tap");
             if(!java.util.Arrays.asList("tap","double_tap","long_press","drag","swipe","back").contains(gesture))throw new Exception("Geste tactile inconnu.");
-            if(gesture.equals("double_tap")&&p.optString("expected_revision").isEmpty()){
+            if(p.optString("expected_revision").isEmpty()&&(revision!=null||gesture.equals("double_tap"))){
                 if(revision==null)throw new Exception("Cible indisponible pour le double appui.");
                 p=new JSONObject(p.toString()).put("expected_revision",revision);
             }
@@ -54,7 +54,8 @@ final class AgentPointer {
             }
             float x=point(p,"x",sx,root.getWidth()),y=point(p,"y",sy,root.getHeight());
             boolean move=gesture.equals("drag")||gesture.equals("swipe");float endX=move?point(p,"end_x",sx,root.getWidth()):x,endY=move?point(p,"end_y",sy,root.getHeight()):y;
-            int duration=p.optInt("duration_ms",move?650:gesture.equals("long_press")?ViewConfiguration.getLongPressTimeout()+200:70);
+            int duration=p.optInt("duration_ms",0);
+            if(duration==0)duration=move?650:gesture.equals("long_press")?ViewConfiguration.getLongPressTimeout()+200:70;
             if(duration<40||duration>5000||gesture.equals("long_press")&&duration<ViewConfiguration.getLongPressTimeout()+50
                 ||(gesture.equals("tap")||gesture.equals("double_tap"))&&duration>=ViewConfiguration.getLongPressTimeout())
                 throw new Exception("Durée tactile invalide.");
@@ -71,6 +72,15 @@ final class AgentPointer {
         double n=((Number)raw).doubleValue()*scale;
         if(!(n>=0&&(float)n<bound))throw new Exception("Coordonnée hors de l’écran : "+key);
         return (float)n;
+    }
+    static void describeChange(JSONObject out,JSONObject before,JSONObject after)throws Exception{
+        boolean contextChanged=!after.optString("context").equals(before.optString("expected_context"));
+        String revision=before.optString("expected_revision");
+        boolean comparable=!revision.isEmpty()&&!after.optString("revision").isEmpty();
+        boolean changed=comparable&&!revision.equals(after.optString("revision"));
+        out.put("screen_after",after).put("context_changed",contextChanged)
+            .put("revision_changed",comparable?Boolean.valueOf(changed):JSONObject.NULL)
+            .put("screen_changed",contextChanged||comparable?Boolean.valueOf(contextChanged||changed):JSONObject.NULL);
     }
     private static final class Gesture {
         final View root;final WebView web;final JSONObject p;final AgentClient.ResultCallback cb;final String kind;final float x,y,ex,ey;final int duration;final boolean controlAfterObservation;long down;boolean accepted,held;int tap;
@@ -132,16 +142,16 @@ final class AgentPointer {
                             public void failed(String error){report(out,null,error);}
                         });return;
                     }
-                    try{out.put("screen_after",AgentVision.inspect(AgentVision.target(p,web)));}catch(Exception e){out.put("screen_changed",true);}
-                    cb.finish(true,out.toString());
+                    try{report(out,AgentVision.inspect(AgentVision.target(p,web)),null);}
+                    catch(Exception e){report(out,null,e.getMessage());}
                 }catch(Exception e){cb.finish(false,e.getMessage());}
             },160);
         }
         void report(JSONObject out,JSONObject info,String error){
             if(!cb.isActive())return;
             try{
-                if(info!=null)out.put("screen_after",info).put("screen_changed",!info.optString("context").equals(p.optString("expected_context")));
-                else out.put("observation_error",error).put("screen_changed",true);
+                if(info!=null)describeChange(out,p,info);
+                else out.put("observation_error",error).put("screen_changed",JSONObject.NULL);
                 cb.finish(true,out.put("retry_command",false).toString());
             }catch(Exception e){cb.finish(false,e.getMessage());}
         }

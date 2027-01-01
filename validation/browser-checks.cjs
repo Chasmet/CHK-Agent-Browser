@@ -194,7 +194,7 @@ assert.match(vm.runInNewContext(clickUpload,{document:menuDoc}),/Libellé ambigu
 assert.equal(uploadsOpened,1);
 // Suno / ProseMirror: paragraphs carry visible line breaks that textContent omits.
 const richDoc={},richSelection={removeAllRanges(){},addRange(){}};
-const richField={nodeType:1,tagName:'DIV',isContentEditable:true,disabled:false,readOnly:false,
+const richField={nodeType:1,tagName:'DIV',isContentEditable:true,isConnected:true,disabled:false,readOnly:false,
   innerText:'',textContent:'',getAttribute:k=>k==='aria-label'?'Lyrics editor':null,
   getClientRects:()=>[{}],scrollIntoView(){},focus(){},dispatchEvent(){},
   ownerDocument:richDoc};
@@ -206,8 +206,35 @@ richDoc.execCommand=(operation,unused,txt)=>{
 };
 const richScript=fs.readFileSync(root+'/rich-lyrics-type.js','utf8');
 assert.equal(vm.runInNewContext(richScript,{document:richDoc,Event}), 'Saisie effectuée');
+richField.innerText=richField.textContent='champ modifié';
 richDoc.execCommand=()=>{richField.textContent='ancien';richField.innerText='ancien';return true;};
 assert.equal(vm.runInNewContext(richScript,{document:richDoc,Event}), 'Saisie riche non confirmée');
+// TinyMCE: each paragraph adds a logical break, irrespective of innerText spacing.
+const runLyrics=op=>vm.runInNewContext(fs.readFileSync(root+'/rich-lyrics-'+op+'.js','utf8'),{document:richDoc,Event});
+const richNode=(tagName,...childNodes)=>({nodeType:1,tagName,childNodes});
+const richTextNode=nodeValue=>({nodeType:3,nodeValue});
+let richCalls=0;
+richDoc.execCommand=(command,unused,text)=>{
+  richCalls++;assert.equal(command,'insertText');assert.equal(text,'ligne 1\nligne 2');
+  richField.childNodes=[richNode('P',richTextNode('ligne\u00a0'),richNode('B',richTextNode('1'))),
+    richTextNode('\n'),richNode('P',richTextNode('ligne 2'))];
+  richField.textContent='ligne 1ligne 2';richField.innerText='ligne 1\n\nligne 2';return true;
+};
+assert.equal(runLyrics('type'),'Saisie effectuée');
+assert.equal(runLyrics('match'),true);
+assert.equal(JSON.parse(runLyrics('verify')).verified,true);
+assert.equal(JSON.parse(runLyrics('fill')).verified,true);
+assert.equal(runLyrics('type'),'Saisie effectuée');
+assert.equal(richCalls,1);
+richField.childNodes=[richNode('P',richTextNode('ligne 1')),richNode('P',richNode('BR')),richNode('P',richTextNode('ligne 2'))];
+assert.equal(runLyrics('match'),false,'A missing blank line is a real mismatch');
+assert.equal(JSON.parse(runLyrics('verify')).verified,false);
+richField.childNodes=[richNode('SPAN',richTextNode('ligne 1')),richNode('SPAN',richTextNode('ligne 2'))];
+assert.equal(runLyrics('match'),false,'Adjacent inline nodes are not a line break');
+assert.equal(JSON.parse(runLyrics('fill')).verified,true);
+assert.equal(richCalls,2);
+richField.childNodes=[richNode('DIV',richTextNode('ligne 1'),richNode('BR'),richTextNode('ligne 2'))];
+assert.equal(runLyrics('match'),true);
 const submit={disabled:true,getAttribute:()=>null,closest:()=>null};
 const clickDoc={querySelector:s=>s==='#submit'?submit:null,querySelectorAll:()=>[]};
 let rootScans=0;

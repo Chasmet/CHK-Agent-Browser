@@ -558,7 +558,7 @@ public final class CutStudioLibraryActivity extends Activity {
             .setNegativeButton("Annuler",null)
             .setPositiveButton("Enregistrer",(d,n)->callback.renamed(edit.getText().toString().trim())).show();
     }
-    private boolean validName(String name){
+    private static boolean validName(String name){
         return name!=null&&!name.isEmpty()&&name.length()<=120&&!name.startsWith(".")
             &&!name.contains("/")&&!name.contains("\\")&&!name.equals("..");
     }
@@ -589,23 +589,59 @@ public final class CutStudioLibraryActivity extends Activity {
         List<File> chosen=new ArrayList<>();for(File f:videos)if(selection.contains(path(f)))chosen.add(f);
         confirmTrash(chosen,false);
     }
+    // Hidden directories remain unavailable through WorkspacePaths and MCP.
+    // Only the Cut library can access this fixed child of its verified root.
+    static File trashDirectory(File cutRoot,boolean create)throws java.io.IOException{
+        File trash=new File(cutRoot.getCanonicalFile(),".trash");
+        if(!trash.equals(trash.getCanonicalFile()))throw new java.io.IOException("Corbeille invalide");
+        if(create&&!trash.exists()&&!trash.mkdir())throw new java.io.IOException("Création de la corbeille impossible");
+        if(trash.exists()&&!trash.isDirectory())throw new java.io.IOException("Corbeille indisponible");
+        return trash;
+    }
+    static String trashTag(File item){
+        if(item.isDirectory())return "D__"+item.getName();
+        String parent=item.getParentFile().getName();
+        // A length prefix keeps folder names containing "__" reversible.
+        return "V"+parent.length()+"__"+parent+"__"+item.getName();
+    }
+    static String restorePath(String tag){
+        if(tag.startsWith("D__")&&validName(tag.substring(3)))return tag.substring(3);
+        String parent,name;
+        if(tag.startsWith("F__")){
+            String[] parts=tag.split("__",3);
+            if(parts.length!=3)return null;
+            parent=parts[1];name=parts[2];
+        }else if(tag.startsWith("V")){
+            int split=tag.indexOf("__");
+            if(split<2||split>4)return null;
+            int length;
+            try{length=Integer.parseInt(tag.substring(1,split));}
+            catch(NumberFormatException e){return null;}
+            int end=split+2+length;
+            if(length<1||!tag.startsWith("__",end))return null;
+            parent=tag.substring(split+2,end);name=tag.substring(end+2);
+        }else return null;
+        return validName(parent)&&validName(name)?parent+"/"+name:null;
+    }
     private void confirmTrash(List<File> files,boolean folder){
         if(files.isEmpty()){toast("Aucun élément sélectionné");return;}
         new AlertDialog.Builder(this).setTitle("Envoyer dans la corbeille ?")
-            .setMessage(files.size()+" élément(s). Ils seront conservés dans Fichiers CHK/CutVideo/.trash. Les programmations associées seront annulées.")
+            .setMessage(files.size()+" élément(s). Ils seront conservés dans la corbeille Cut Vidéo. Les programmations associées seront annulées.")
             .setNegativeButton("Annuler",null).setPositiveButton("Mettre à la corbeille",(d,n)->{
                 try{
-                    File trash=workspace.file("CutVideo/.trash");
-                    if(!trash.exists())workspace.mkdir("CutVideo/.trash");
+                    File trash=trashDirectory(root,true);
                     for(File file:files){
                         String old=file.isDirectory()?"CutVideo/"+file.getName()+"/":
                             "CutVideo/"+file.getParentFile().getName()+"/"+file.getName();
-                        String tag=file.isDirectory()?"D__"+file.getName():
-                            "F__"+file.getParentFile().getName()+"__"+file.getName();
-                        File dest=new File(trash,System.currentTimeMillis()+"_"+tag);
-                        if(!file.renameTo(dest))throw new Exception("Échec : "+file.getName());
-                        CutStudioStore.removeForPath(this,old);
-                        if(file.isFile())state.clearVideo(old);
+                        File dest=new File(trash,System.currentTimeMillis()+"_"+trashTag(file));
+                        if(dest.exists()||!file.renameTo(dest))throw new Exception("Échec : "+file.getName());
+                        try{CutStudioStore.removeForPath(this,old);}
+                        catch(Exception e){
+                            if(file.exists()||!dest.renameTo(file))
+                                throw new Exception("Élément en corbeille, vérifie les rappels : "+file.getName(),e);
+                            throw e;
+                        }
+                        if(dest.isFile())state.clearVideo(old);
                     }
                     selecting=false;selection.clear();
                     if(folder){folderName="";groupId="";groupName="";}
@@ -615,7 +651,7 @@ public final class CutStudioLibraryActivity extends Activity {
     }
     private void showTrash(){
         try{
-            File trash=workspace.file("CutVideo/.trash");
+            File trash=trashDirectory(root,false);
             File[] files=trash.isDirectory()?trash.listFiles():null;
             if(files==null||files.length==0){toast("La corbeille est vide");return;}
             Arrays.sort(files,(a,b)->Long.compare(b.lastModified(),a.lastModified()));
@@ -628,16 +664,14 @@ public final class CutStudioLibraryActivity extends Activity {
     }
     private void restore(File file){
         String name=file.getName().replaceFirst("^[0-9]+_", "");
-        String[] parts=name.split("__",3);
-        if(parts.length<2){toast("Ancien élément : utilise Fichiers CHK pour le restaurer");return;}
+        String relative=restorePath(name);
+        if(relative==null){toast("Nom de sauvegarde invalide");return;}
         File destination;
-        if("D".equals(parts[0])&&parts.length==2&&validName(parts[1]))
-            destination=new File(root,parts[1]);
-        else if("F".equals(parts[0])&&parts.length==3&&validName(parts[1])&&validName(parts[2])){
-            File folder=new File(root,parts[1]);
-            if(!folder.isDirectory()){toast("Restaure d'abord le dossier "+parts[1]);return;}
-            destination=new File(folder,parts[2]);
-        }else{toast("Nom de sauvegarde invalide");return;}
+        try{destination=workspace.file("CutVideo/"+relative);}
+        catch(Exception e){toast("Destination invalide");return;}
+        if(!destination.getParentFile().isDirectory()){
+            toast("Restaure d'abord le dossier "+destination.getParentFile().getName());return;
+        }
         if(destination.exists()){
             toast("Un dossier ou fichier de ce nom existe déjà");return;
         }
@@ -645,7 +679,7 @@ public final class CutStudioLibraryActivity extends Activity {
             .setMessage("Restaurer "+name+" ? Les rappels de publication supprimés ne seront pas recréés.")
             .setNegativeButton("Annuler",null)
             .setPositiveButton("Restaurer",(d,n)->{
-                if(file.renameTo(destination))render();
+                if(!destination.exists()&&file.renameTo(destination))render();
                 else toast("Impossible de restaurer");
             }).show();
     }

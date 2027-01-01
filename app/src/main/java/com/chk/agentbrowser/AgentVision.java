@@ -127,6 +127,7 @@ final class AgentVision {
                 float scale=DesktopGeometry.pixelsPerCss(web.getWidth(),web.getHeight(),cssWidth,cssHeight);
                 info.put("css_to_view_scale",scale).put("viewport_width_pixels",Math.round(cssWidth*scale))
                     .put("viewport_height_pixels",Math.round(cssHeight*scale));
+                info.put("viewport",BrowserViewport.measured(app,web,dom));
                 info.put("css_width",cssWidth).put("css_height",cssHeight)
                     .put("viewport_x",dom.optDouble("viewport_x",0)).put("viewport_y",dom.optDouble("viewport_y",0))
                     .put("observation_scope",dom.optString("observation_scope","document"));
@@ -195,7 +196,7 @@ final class AgentVision {
             public void unavailable(String reason){
                 try{
                     if(!cb.isActive()||!BrowserWebState.alive(web)||!AgentClient.get(app).isPreviewAllowed()
-                            ||PrivateWebCapture.protectedWindow(web))throw new Exception("Aperçu indisponible ou protégé.");
+                            ||PrivateWebCapture.protectedWindow(web)||!context(web).equals(info.optString("context")))throw new Exception("Aperçu indisponible ou protégé.");
                     AgentVision.unavailable(web,info,reason,cb);
                 }catch(Exception e){cb.finish(false,e.getMessage());}
             }
@@ -294,6 +295,7 @@ final class AgentVision {
         byte[] bytes=null;try{for(int quality=65;quality>=17;quality-=12){ByteArrayOutputStream out=new ByteArrayOutputStream();if(!bitmap.compress(Bitmap.CompressFormat.JPEG,quality,out)||out.size()==0)throw new Exception("Encodage JPEG indisponible.");bytes=out.toByteArray();if(bytes.length<=140000)break;}}finally{bitmap.recycle();}
         if(bytes==null||bytes.length>140000)throw new Exception("Capture trop volumineuse.");
         info.put("capture_source",source).put("capture_available",true)
+            .put("capture_revision",info.optString("revision"))
             .put("capture_status",source.equals("retained_view_render")?"unverified":"current")
             .put("capture_current",!source.equals("retained_view_render"))
             .put("visual_verified",!source.equals("retained_view_render"))

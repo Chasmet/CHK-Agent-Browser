@@ -17,6 +17,27 @@ public class NotesFoldersIntegrationTest {
         return new WorkspaceStore(InstrumentationRegistry.getInstrumentation().getTargetContext());
     }
 
+    @Test public void agentTextEditPreservesMetadataAndRejectsStaleRevision() throws Exception {
+        WorkspaceStore s=store();
+        String title="agent-"+UUID.randomUUID();
+        JSONObject original=s.saveNote("",title,"Avant","https://example.org",true,0);
+        JSONObject args=new JSONObject().put("id",original.getString("id"))
+                .put("revision",original.getInt("revision")).put("title",title).put("body","Après");
+        JSONObject edited=WorkspaceCommands.saveNote(s,args);
+        assertEquals("Après",edited.getString("body"));
+        assertEquals("https://example.org",edited.getString("source_url"));
+        assertTrue(edited.getBoolean("pinned"));
+        try {
+            WorkspaceCommands.saveNote(s,args.put("body","Conflit"));
+            fail("An omitted field must not bypass the revision check");
+        }catch(IOException expected){}
+        assertEquals("Après",s.note(original.getString("id")).getString("body"));
+        args.put("revision",edited.getInt("revision")).put("body","Après").put("source_url","").put("pinned",false);
+        JSONObject cleared=WorkspaceCommands.saveNote(s,args);
+        assertEquals("",cleared.getString("source_url"));
+        assertFalse(cleared.getBoolean("pinned"));
+    }
+
     @Test public void oldNotesRemainReadableAndStartUnfiled() throws Exception {
         WorkspaceStore s=store();
         String marker="old-note-"+UUID.randomUUID();

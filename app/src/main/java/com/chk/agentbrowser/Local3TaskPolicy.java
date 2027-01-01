@@ -9,8 +9,6 @@ final class Local3TaskPolicy {
     static long timeout(String a,JSONObject args){
         String name=action(a,args);JSONObject p=args(a,args);
         if(name.equals("desktop")&&p.optString("tool").equals("local_ai")&&p.optString("operation").equals("ask"))return 180000L;
-        if(name.equals("desktop")&&p.optString("tool").equals("tor")&&java.util.Arrays.asList("connect","tor_connect").contains(p.optString("operation")))return 390000L;
-        if(name.equals("desktop")&&p.optString("tool").equals("tor"))return 240000L;
         if(name.equals("desktop")&&p.optString("tool").equals("studio")&&java.util.Arrays.asList("audio_mix","audio_analyze","audio_verify","crop_preview").contains(StudioMcp.operation(p)))return 900000L;
         if(name.equals("desktop")&&p.optString("tool").equals("production")&&Arrays.asList("assemble","verify","asset_add").contains(p.optString("operation")))return 900000L;
         if(TransferLimits.longOperation(name)||name.equals("media_transcribe")||name.equals("video_editor_subtitles_generate")||name.equals("desktop")&&p.optString("tool").equals("hearing")&&p.optString("operation").equals("transcribe"))return 900000L;
@@ -26,9 +24,6 @@ final class Local3TaskPolicy {
         if(Arrays.asList("local3_status","browser_status","files_capabilities","video_editor_capabilities").contains(name)
             ||name.equals("browser_tabs")&&p.optString("operation","list").equals("list"))return "read";
         if(name.equals("desktop")&&p.optString("tool").equals("local_ai"))return p.optString("operation","status").equals("status")?"read":"local-ai";
-        if(name.equals("desktop")&&p.optString("tool").equals("tor")&&
-            Arrays.asList("status","capabilities","tor_status","tor_capabilities").contains(p.optString("operation")))return "read";
-        if(name.equals("desktop")&&p.optString("tool").equals("tor"))return TorMcp.operation(p).equals("disconnect")?"tor-stop":"tor";
         if(name.equals("desktop")&&p.optString("tool").equals("production")){
             if(ProductionMcp.readOnly(p))return "read";
             if(p.optString("operation").startsWith("record_"))return "recording";
@@ -47,8 +42,6 @@ final class Local3TaskPolicy {
     }
     static boolean conflicts(String a,String b){
         if(a.equals("read")||b.equals("read"))return false;
-        if(a.equals("tor-stop")||b.equals("tor-stop"))return a.equals(b);
-        if(a.equals("tor")||b.equals("tor"))return a.equals(b);
         if(a.equals("audio")||b.equals("audio"))return a.equals(b);
         return a.equals("exclusive")||b.equals("exclusive")||a.equals(b);
     }

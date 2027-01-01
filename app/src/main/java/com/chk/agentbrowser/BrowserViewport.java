@@ -171,7 +171,20 @@ final class BrowserViewport {
         DESKTOP_SIZES.put(web,size);
         return size;
     }
+    static void load(Context app,WebView web,String url){
+        // Apply destination settings before the first network request and CSS
+        // layout. No preliminary reload of a possibly unsaved editor.
+        if(!BrowserWebState.alive(web))return;
+        if(BrowserPolicy.webUrl(url)){
+            BrowserSiteSettings.apply(app,web,url);
+            layout(app,web,url,true);
+        }
+        web.loadUrl(url);
+    }
     static void apply(Context app,WebView web,String url){
+        layout(app,web,url,false);
+    }
+    private static void layout(Context app,WebView web,String url,boolean navigating){
         if(!BrowserWebState.alive(web))return;
         Mode mode=mode(app,web,url);
         ViewGroup parent=container(web);
@@ -190,7 +203,7 @@ final class BrowserViewport {
                 web.setLayoutParams(new FrameLayout.LayoutParams(lw,lh,Gravity.TOP|Gravity.LEFT));
         }
         // A paused or detached view may not get another layout traversal.
-        if((parent==null||!web.isShown()||web.getWindowVisibility()!=View.VISIBLE)
+        if(((navigating&&parent!=null&&!parent.isInLayout())||parent==null||!web.isShown()||web.getWindowVisibility()!=View.VISIBLE)
                 &&(web.getWidth()!=w||web.getHeight()!=h)){
             web.measure(View.MeasureSpec.makeMeasureSpec(w,View.MeasureSpec.EXACTLY),
                 View.MeasureSpec.makeMeasureSpec(h,View.MeasureSpec.EXACTLY));
@@ -212,6 +225,14 @@ final class BrowserViewport {
             .put("view_width_pixels",web.getWidth()).put("view_height_pixels",web.getHeight())
             .put("visual_scale",web.getScaleX()).put("host",host(url))
             .put("desktop_user_agent",web.getSettings().getUserAgentString().contains("X11"));
+    }
+    static JSONObject measured(Context app,WebView web,JSONObject dom)throws Exception{
+        JSONObject result=info(app,web);
+        int width=dom.optInt("client_width",0);
+        result.put("client_width_css",width);
+        if(width>0)result.put("layout_matches",proof(app,result,dom));
+        else result.put("layout_matches",JSONObject.NULL);
+        return result;
     }
     private static boolean proof(Context app,JSONObject result,JSONObject measured)throws Exception{
         int wanted=result.getInt("expected_width_pixels");

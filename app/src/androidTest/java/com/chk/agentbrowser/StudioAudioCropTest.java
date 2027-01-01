@@ -56,11 +56,9 @@ public final class StudioAudioCropTest {
     @Test public void ordinaryBrowserRejectsOnionBeforeNetworking()throws Exception{
         assertTrue(BrowserPolicy.webUrl("https://example.org/path"));
         for(String url:new String[]{"http://example.onion/","http://EXAMPLE.ONION./","https://sub.example.onion:443/a"}){
-            assertTrue(BrowserPolicy.onionUrl(url));assertFalse(BrowserPolicy.webUrl(url));assertEquals(403,TorNetworkGuard.blockedOnion(url).getStatusCode());
+            assertTrue(BrowserPolicy.onionUrl(url));assertFalse(BrowserPolicy.webUrl(url));assertEquals(403,BrowserNetworkGuard.blockedOnion(url).getStatusCode());
         }
-        assertNull(TorNetworkGuard.blockedOnion("https://example.org/?host=example.onion"));
-        JSONObject tor=TorMcp.status(androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().getTargetContext());
-        assertFalse(tor.getBoolean("tor_verified"));assertTrue(tor.isNull("tor_connected"));assertFalse(tor.getBoolean("can_disconnect_external_tor"));
+        assertNull(BrowserNetworkGuard.blockedOnion("https://example.org/?host=example.onion"));
     }
     @Test public void allCropRatiosAreSpatialAndKeepDuration()throws Exception{
         JSONObject source=new JSONObject().put("duration_ms",9000);

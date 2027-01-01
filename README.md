@@ -2,6 +2,8 @@
 
 Navigateur Android Java avec liaison MCP via le relais Render existant. Onglets, favoris, historique, téléchargements et mises à jour signées via GitHub Releases.
 
+La barre de navigation regroupe **Web**, **Fichiers**, **Studio**, **Cut** et **Notes**. Le navigateur bloque les adresses `.onion` dans les onglets visibles et en arrière-plan. Les anciens profils isolés restent exclus des sauvegardes et des transferts Android.
+
 ## Travail autonome
 
 Dans **Réglages → Général**, chaque carte indique le choix enregistré (Activé ou Désactivé) et l’état du réseau. Le vert indique un échange récent, l’orange une liaison en attente et le gris une connexion désactivée. Touche la ligne d’état pour ouvrir les outils de la connexion. L’interrupteur Render agit uniquement sur le relais Internet. Le bouton de la notification Android arrête toutes les connexions.

@@ -131,10 +131,9 @@ public class MainActivity extends Activity {
         workspace.restoreState(state);
         transfers=new BrowserTransfers(this,name->{showSpace("files");workspace.importFromCenter(name);});
         findViewById(R.id.browser_error).setOnClickListener(v->{
-            if(BrowserWebState.alive(current)){beginNavigation(current);current.loadUrl(BrowserWebState.url(current));}
+            if(BrowserWebState.alive(current)){beginNavigation(current);BrowserViewport.load(MainActivity.this,current,BrowserWebState.url(current));}
         });
         findViewById(R.id.nav_browser).setOnClickListener(v->showSpace("browser"));
-        findViewById(R.id.nav_tor).setOnClickListener(v->startActivity(new Intent(this,TorEntryActivity.class).putExtra("direct_tor",true)));
         findViewById(R.id.nav_files).setOnClickListener(v->showSpace("files"));
         findViewById(R.id.nav_notes).setOnClickListener(v->showSpace("notes"));
         findViewById(R.id.nav_video).setOnClickListener(v->startActivity(new Intent(this,StudioProjectsActivity.class)));
@@ -207,8 +206,8 @@ public class MainActivity extends Activity {
         showSpace("browser");
         String url=normalize(text);
         if(url.isEmpty()){toast("Adresse non autorisée");return;}
-        if(BrowserPolicy.onionUrl(url)){toast("Domaine .onion bloqué dans Web : ouvrir Tor et vérifier la connexion dans Tor Browser");return;}
-        if(current!=null){beginNavigation(current);current.loadUrl(url);}
+        if(BrowserPolicy.onionUrl(url)){toast(BrowserNetworkGuard.BLOCKED_MESSAGE);return;}
+        if(current!=null){beginNavigation(current);BrowserViewport.load(MainActivity.this,current,url);}
         ((InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(address.getWindowToken(),0);
         address.clearFocus();
     }
@@ -233,13 +232,13 @@ public class MainActivity extends Activity {
         CookieManager.getInstance().setAcceptThirdPartyCookies(web,false);
         web.setWebViewClient(new WebViewClient(){
             @Override public android.webkit.WebResourceResponse shouldInterceptRequest(WebView view,WebResourceRequest request){
-                android.webkit.WebResourceResponse blocked=TorNetworkGuard.blockedOnion(request.getUrl().toString());if(blocked!=null)return blocked;
+                android.webkit.WebResourceResponse blocked=BrowserNetworkGuard.blockedOnion(request.getUrl().toString());if(blocked!=null)return blocked;
                 android.webkit.WebResourceResponse local=BrowserStreamUploader.intercept(view,request);
                 return local==null?super.shouldInterceptRequest(view,request):local;
             }
             @Override public boolean shouldOverrideUrlLoading(WebView v,WebResourceRequest request){
                 if(!resumed)return !BrowserPolicy.publicUrl(request.getUrl().toString());
-                if(BrowserPolicy.onionUrl(request.getUrl().toString())){toast(".onion nécessite Tor Browser et une connexion Tor vérifiée");return true;}
+                if(BrowserPolicy.onionUrl(request.getUrl().toString())){toast(BrowserNetworkGuard.BLOCKED_MESSAGE);return true;}
                 String scheme=request.getUrl().getScheme();
                 if("https".equalsIgnoreCase(scheme)||"http".equalsIgnoreCase(scheme))return false;
                 if(request.isForMainFrame()&&request.hasGesture()&&BrowserSiteSettings.external(MainActivity.this,request.getUrl().toString()))return true;
@@ -422,7 +421,7 @@ public class MainActivity extends Activity {
         }
         progress.setVisibility(View.INVISIBLE);refreshTabs();updatePageError();updateDesktopToggle();
         // Restored background tabs are lazy: only the selected tab loads over the network.
-        if(web.getUrl()==null&&BrowserWebState.alive(web)&&!BrowserWebState.pendingPopup(web)){beginNavigation(web);web.loadUrl(page);}
+        if(web.getUrl()==null&&BrowserWebState.alive(web)&&!BrowserWebState.pendingPopup(web)){beginNavigation(web);BrowserViewport.load(MainActivity.this,web,page);}
         saveTabs();
     }
     private void close(WebView web){
@@ -563,9 +562,10 @@ public class MainActivity extends Activity {
                 }
                 long document=BrowserWebState.documentVersion(target);
                 awaitingJavascript.set(true);
-                target.evaluateJavascript("JSON.stringify({url:location.href,ready:document.readyState,title:document.title})",raw->{
+                NavigationProbe.read(target,transferHandler,deadline,()->!completed.get()&&cb.isActive(),raw->{
                     if(completed.get())return;
                     awaitingJavascript.set(false);
+                    if(document!=BrowserWebState.documentVersion(target)){transferHandler.postDelayed(this,150L);return;}
                     if(!cb.isActive()||current!=target||isFinishing()||isDestroyed()){
                         finish(false,"Navigation interrompue avant la vérification.");return;
                     }
@@ -579,6 +579,7 @@ public class MainActivity extends Activity {
                         }
                         boolean visible=browserVisible();
                         JSONObject proof=new JSONObject().put("requested_url",requested)
+                            .put("viewport",BrowserViewport.measured(MainActivity.this,target,page))
                             .put("url",page.getString("url")).put("title",page.optString("title"))
                             .put("page_loaded",true).put("visible",visible)
                             .put("ready_state",page.optString("ready"))
@@ -827,7 +828,7 @@ public class MainActivity extends Activity {
                     }
                     long before=BrowserWebState.documentVersion(current);
                     beginNavigation(current);
-                    current.loadUrl(url);
+                    BrowserViewport.load(MainActivity.this,current,url);
                     verifyNavigation(current,url,before,args.optInt("timeout_ms",20000),callback);return;
                 }
                 case "collect_public_comments":{

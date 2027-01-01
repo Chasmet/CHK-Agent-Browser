@@ -71,11 +71,14 @@ final class BrowserFormAction {
             String result;
             try{result=new JSONArray("["+raw+"]").getString(0);}
             catch(Exception e){callback.finish(false,"Réponse du formulaire indisponible.");return;}
-            boolean checkPending="État confirmé".equals(success)&&"État non confirmé".equals(result);
-            if(!checkPending&&!success.equals(result)&&!("Option sélectionnée".equals(success)&&result.startsWith(success+" : "))){
+            // A reactive editor can render after execCommand returns. Retry only
+            // the read, never the mutation, including on an initial mismatch.
+            boolean pending=("État confirmé".equals(success)&&"État non confirmé".equals(result))
+                ||("Saisie effectuée".equals(success)&&"Saisie riche non confirmée".equals(result));
+            if(!pending&&!success.equals(result)&&!("Option sélectionnée".equals(success)&&result.startsWith(success+" : "))){
                 callback.finish(false,result);return;
             }
-            UI.postDelayed(()->verify(checkPending?success:result,0),200L);
+            UI.postDelayed(()->verify(pending?success:result,0),200L);
         });
     }
 

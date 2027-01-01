@@ -1,3 +1,17 @@
+# CHK Agent Browser • Navigateur, connecteur et outils de création
+
+- Suppression du navigateur Tor, de son service, des dépendances et des commandes associées. Les adresses .onion restent bloquées dans le navigateur classique. Aucune suppression des données personnelles lors de la mise à jour.
+- Navigation mobile et ordinateur. CHK prépare les dimensions avant le chargement, mesure la largeur CSS et peut relire l’état de la page si le moteur tarde à répondre. Aucune répétition automatique du clic ou de la saisie.
+- Saisie dans les éditeurs enrichis. Meilleure prise en compte des paragraphes, des lignes vides, du curseur et des réponses différées.
+- Connecteur 1. Ajout du catalogue des commandes Android et de mesures locales du relais. Les gestes distinguent le changement d’interface et la réussite d’une action.
+- Notes et Fichiers. Conservation des propriétés omises lors d’une modification partielle, recherche des références locales et création de ZIP à partir de plusieurs chemins sans écrasement.
+- Cut. Corbeille rétablie, protection du planning, découpe par intervalles et reprise des lots vérifiables. Un rappel local ne confirme aucune publication.
+- Studio. Contrôle du poids UTF-8 avant sauvegarde. Un export direct interrompu peut être relancé depuis le début si le projet, les médias et le journal correspondent et que la destination est libre.
+
+---
+
+## Historique des versions antérieures
+
 # WebView PC : conservation du moteur de rendu
 
 - Un onglet PC ou plus grand que la surface de composition n’est plus transféré vers une fenêtre privée, même si son aperçu logiciel est vide. Sa taille, son parent, son contexte, son zoom et sa session restent en place.

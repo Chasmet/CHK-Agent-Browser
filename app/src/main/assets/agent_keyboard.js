@@ -49,37 +49,77 @@
     if (!usable(matches[0])) throw Error('Champ protégé, masqué, désactivé ou en lecture seule.');
     return matches[0];
   }
-  function value(el) { return el.isContentEditable ? el.textContent : String(el.value || ''); }
-  // Editors such as ProseMirror represent each visible line as a separate node.
-  // textContent can concatenate those nodes without the line breaks the user sees.
+  // TinyMCE paragraphs have no separator in textContent and two in innerText.
+  // Count one logical break. Keep DOM positions in the same units as the text
+  // used for history, selection and verification (see BrowserScripts.richText).
+  function richModel(el, positions) {
+    var text = '', offsets = positions && new Map(), points = positions && [];
+    var block = /^(P|DIV|LI|UL|OL|H[1-6]|PRE|BLOCKQUOTE|SECTION|ARTICLE|TR)$/;
+    function walk(node) {
+      var children = node.childNodes, prevBlock = false, seen = false;
+      if (!children) { text += node.innerText || node.textContent || ''; return; }
+      var bounds = positions && [text.length];
+      if (positions) offsets.set(node, bounds);
+      for (var i = 0; i < children.length; i++) {
+        var child = children[i], tag = child.tagName, isBlock = block.test(tag);
+        var data = child.nodeType === 3 ? child.nodeValue : null;
+        if (positions) bounds[i+1] = text.length;
+        if ((data === null && child.nodeType !== 1) || /^(SCRIPT|STYLE)$/.test(tag)) continue;
+        if (data !== null && (!data || (/^\s+$/.test(data) && (prevBlock || block.test((children[i+1] || {}).tagName))))) continue;
+        if (seen && (prevBlock || isBlock)) text += '\n';
+        var start = text.length;
+        if (data !== null) {
+          text += data;
+          if (positions) { offsets.set(child, start); points.push([start, text.length, child, 0]); }
+        } else if (tag === 'BR') {
+          // A terminal BR in a block is the browser's empty-line placeholder.
+          if (positions) points.push([start, start, node, i]);
+          if (i+1 < children.length || (node !== el && !block.test(node.tagName))) text += '\n';
+        } else walk(child);
+        if (positions) bounds[i+1] = text.length;
+        seen = true; prevBlock = isBlock;
+      }
+      if (positions && !seen) points.push([text.length, text.length, node, 0]);
+    }
+    walk(el);
+    function index(node, at) {
+      var base = offsets.get(node);
+      if (typeof base === 'number') return base + at;
+      return base && base[at] !== undefined ? base[at] : text.length;
+    }
+    function point(at) {
+      for (var i = 0; i < points.length; i++) {
+        var p = points[i];
+        if (p[0] <= at && at <= p[1]) return [p[2], p[3] + at - p[0]];
+      }
+      return [el, (el.childNodes || []).length];
+    }
+    return {text:text, index:index, point:point};
+  }
+  function value(el) { return el.isContentEditable ? richModel(el).text : String(el.value || ''); }
+  function lines(text) { return text.replace(/\r\n?/g, '\n'); }
   function sameValue(el, expected) {
-    if (value(el) === expected) return true;
-    if (!el.isContentEditable) return false;
-    var normalize = function (text) { return String(text || '').replace(/\r\n/g, '\n').replace(/\n+$/, ''); };
-    return normalize(el.innerText) === normalize(expected);
+    var normalize = function (text) { return lines(text).replace(/\u00a0/g, ' '); };
+    return el.isContentEditable ? normalize(value(el)) === normalize(expected) : value(el) === expected;
   }
   function cpLength(text) { return Array.from(text).length; }
   function offset(text, at) { var points = Array.from(text); if (!Number.isInteger(at) || at < 0 || at > points.length) throw Error('Position de curseur hors du champ.'); return points.slice(0, at).join('').length; }
   function clip(text, limit) { return Array.from(String(text)).slice(0, limit).join(''); }
-  function selection(el) {
-    var text = value(el);
+  function selection(el, text) {
     if (!el.isContentEditable) return {start: el.selectionStart == null ? text.length : el.selectionStart, end: el.selectionEnd == null ? text.length : el.selectionEnd};
     var sel = el.ownerDocument.getSelection();
     if (!sel || !sel.rangeCount || !el.contains(sel.anchorNode) || !el.contains(sel.focusNode)) return {start: text.length, end: text.length};
-    var range = sel.getRangeAt(0), prefix = range.cloneRange(); prefix.selectNodeContents(el); prefix.setEnd(range.startContainer, range.startOffset); var start = prefix.toString().length;
-    prefix.setEnd(range.endContainer, range.endOffset); return {start: start, end: prefix.toString().length};
+    var range = sel.getRangeAt(0), model = richModel(el, true);
+    return {start:model.index(range.startContainer, range.startOffset), end:model.index(range.endContainer, range.endOffset)};
   }
   function setSelection(el, start, end) {
     el.focus();
     if (!el.isContentEditable) { if (typeof el.setSelectionRange !== 'function') throw Error('Ce type de champ ne permet pas le curseur.'); el.setSelectionRange(start, end); return; }
-    var doc = el.ownerDocument, walker = doc.createTreeWalker(el, 4), nodes = [], node;
-    while ((node = walker.nextNode())) nodes.push(node);
-    if (!nodes.length) { var empty = doc.createTextNode(''); el.appendChild(empty); nodes.push(empty); }
-    function point(at) { for (var i = 0; i < nodes.length; i++) { if (at <= nodes[i].length) return [nodes[i], at]; at -= nodes[i].length; } return [nodes[nodes.length-1], nodes[nodes.length-1].length]; }
-    var a = point(start), b = point(end), range = doc.createRange(); range.setStart(a[0], a[1]); range.setEnd(b[0], b[1]); var sel = doc.getSelection(); sel.removeAllRanges(); sel.addRange(range);
+    var doc = el.ownerDocument, model = richModel(el, true);
+    var a = model.point(start), b = model.point(end), range = doc.createRange(); range.setStart(a[0], a[1]); range.setEnd(b[0], b[1]); var sel = doc.getSelection(); sel.removeAllRanges(); sel.addRange(range);
   }
   function describe(el) {
-    var text = value(el), sel = selection(el), h = state.history.get(el);
+    var text = value(el), sel = selection(el, text), h = state.history.get(el);
     var label = el.getAttribute('aria-label') || (el.labels && el.labels[0] && el.labels[0].textContent) || el.placeholder || el.name || el.id || el.tagName;
     var out = {selector: id(el), label: clip(label,100), kind: (el.type || el.tagName).toLowerCase(), value: clip(text,256), value_truncated: cpLength(text)>256, length: cpLength(text), focused: active()===el, selection_start: cpLength(text.slice(0,sel.start)), selection_end: cpLength(text.slice(0,sel.end)), can_undo: !!(h && h.undo.length), can_redo: !!(h && h.redo.length)};
     if (el.type==='checkbox' || el.type==='radio') out.checked=el.checked;
@@ -89,7 +129,7 @@
   }
   function fields() {
     var list=[];
-    roots().forEach(function (root) { Array.from(root.querySelectorAll('input,textarea,select,[contenteditable=true]')).forEach(function (el) { if (usable(el) && list.indexOf(el)<0) list.push(el); }); });
+    roots().forEach(function (root) { Array.from(root.querySelectorAll('input,textarea,select,[contenteditable=true],[contenteditable=""],[contenteditable=plaintext-only]')).forEach(function (el) { if (usable(el) && list.indexOf(el)<0) list.push(el); }); });
     return list;
   }
   function inspect(offset) {
@@ -101,8 +141,8 @@
   }
   function history(el) {
     var h=state.history.get(el);
-    if (!h) {h={undo:[],redo:[],expected:value(el)};state.history.set(el,h);}
-    if (h.expected!==value(el)) {h.undo=[];h.redo=[];h.expected=value(el);}
+    var current=value(el);
+    if (!h || h.expected!==current) {h={undo:[],redo:[],expected:current};state.history.set(el,h);}
     return h;
   }
   function before(el,text) {
@@ -125,10 +165,12 @@
     // framework editors (notably hashtag/entity editors).
     if (!el.isContentEditable) before(el,text);
     el.focus();el.scrollIntoView({block:'center',inline:'nearest'});
-    var h=history(el), old={text:value(el),selection:selection(el)};
-    if (save) {h.undo.push(old);if(h.undo.length>8)h.undo.shift();h.redo=[];}
-    var emitted=false, observeInput=function(){emitted=true;};el.addEventListener('input',observeInput,true);
+    if (!usable(el)) throw Error('Champ remplacé ou bloqué après la prise de focus.');
+    var h=history(el), old={text:h.expected,selection:selection(el,h.expected)};
+    var emitted=false, observeInput=function(){emitted=true;};
     if (el.isContentEditable) {
+      if (!edit && text && sameValue(el,text)) {setSelection(el,caret,caret);return text;}
+      if (edit && edit.from===edit.to && !edit.text) return text;
       if (edit) setSelection(el,edit.from,edit.to);
       else {
         // Include non-editable entities and empty blocks, not only text nodes.
@@ -140,21 +182,28 @@
       if (!el.ownerDocument.execCommand(command,false,inserted))
         throw Error('Éditeur riche non compatible : aucune modification DOM forcée. Inspecte sa valeur avant toute reprise.');
     } else {
-      var proto=Object.getPrototypeOf(el), setter;
-      while(proto&&!setter){var desc=Object.getOwnPropertyDescriptor(proto,'value');setter=desc&&desc.set;proto=Object.getPrototypeOf(proto);}
-      if (setter) setter.call(el,text);else el.value=text;
+      el.addEventListener('input',observeInput,true);
+      try {
+        var proto=Object.getPrototypeOf(el), setter;
+        while(proto&&!setter){var desc=Object.getOwnPropertyDescriptor(proto,'value');setter=desc&&desc.set;proto=Object.getPrototypeOf(proto);}
+        if (setter) setter.call(el,text);else el.value=text;
+      } finally {el.removeEventListener('input',observeInput,true);}
     }
-    el.removeEventListener('input',observeInput,true);
+    if (!usable(el)) throw Error('Champ remplacé pendant la saisie. Vérifie sa valeur avant toute reprise.');
     try {setSelection(el,Math.min(caret,text.length),Math.min(caret,text.length));}catch(ignore){}
     var view=el.ownerDocument.defaultView;
     if(!el.isContentEditable&&!emitted)try {el.dispatchEvent(new view.InputEvent('input',{bubbles:true,inputType:'insertText',data:text}));} catch(ignore) {el.dispatchEvent(new view.Event('input',{bubbles:true}));}
     if(!el.isContentEditable)el.dispatchEvent(new view.Event('change',{bubbles:true}));
     h.expected=value(el);
-    if (!sameValue(el,text)) throw Error('La page a filtré la saisie : inspecte sa valeur réelle.');
+    if (!sameValue(el,text)) {
+      if (el.isContentEditable) return text; // Only the delayed read can confirm a pending render.
+      throw Error('La page a filtré la saisie : inspecte sa valeur réelle.');
+    }
+    if (save) {h.undo.push(old);if(h.undo.length>8)h.undo.shift();h.redo=[];}
     return text;
   }
   function mutation(el,op,p) {
-    var current=value(el), sel=selection(el), from=Math.min(sel.start,sel.end), to=Math.max(sel.start,sel.end), expected, caret;
+    var current=value(el), sel=selection(el,current), from=Math.min(sel.start,sel.end), to=Math.max(sel.start,sel.end), expected, caret;
     if (op==='check') {
       if (el.type!=='checkbox' && el.type!=='radio') throw Error('Champ non cochable.');
       var checked=p.checked!==false;if(el.checked!==checked)el.click();if(el.checked!==checked)throw Error('État de la case non confirmé.');return {checked:checked};
@@ -187,6 +236,7 @@
       } else throw Error('Touche clavier non prise en charge.');
     }
     var text=String(p.text==null?'':p.text);if(text.length>8000)throw Error('Saisie trop longue (8 000 caractères maximum).');
+    if(el.isContentEditable)text=lines(text);
     if(op==='replace'||op==='clear'){expected=op==='clear'?'':text;caret=expected.length;}
     else if(op==='insert'){expected=current.slice(0,from)+text+current.slice(to);caret=from+text.length;}
     else throw Error('Opération clavier inconnue.');
@@ -202,11 +252,11 @@
     contextCheck(p);var saved=state.receipts.get(p.receipt);if(!saved)throw Error('Vérification interrompue : relis le formulaire avant de recommencer.');state.receipts.delete(p.receipt);
     var succeeded=0;
     saved.results.forEach(function (row) {
-      if(!row.ok)return;
+      if(!row.ok && row.expected===undefined)return;
       try {var el=state.nodes.get(row.selector);if(!usable(el))throw Error('Champ remplacé pendant la saisie.');
         if(row.expected!==undefined && !sameValue(el,row.expected))throw Error('La page a changé la valeur après la saisie.');
         if(row.checked!==undefined && el.checked!==row.checked)throw Error('La page a changé l’état de la case.');
-        row.field=describe(el);row.verified=true;succeeded++;
+        row.field=describe(el);row.ok=true;delete row.error;row.verified=true;succeeded++;
       }catch(e){row.ok=false;row.error=e.message;row.verified=false;}
       delete row.expected;delete row.checked;
     });
@@ -225,7 +275,11 @@
           if(op==='fill'&&['replace','insert','clear','check','select_option'].indexOf(operation)<0)throw Error('Un lot remplit des champs sans cliquer ni envoyer.');
           var el=find(entry.selector||'');row.selector=id(el);var done=mutation(el,operation,entry);row.ok=true;row.field=describe(el);
           if(done.native_enter)row.native_enter=true;
-          if(done.expected!==undefined){row.expected=done.expected;hasWrite=true;}if(done.checked!==undefined){row.checked=done.checked;hasWrite=true;}
+          if(done.expected!==undefined){
+            row.expected=done.expected;hasWrite=true;
+            if(el.isContentEditable&&!sameValue(el,done.expected)){row.ok=false;row.error='Valeur en attente de vérification.';}
+          }
+          if(done.checked!==undefined){row.checked=done.checked;hasWrite=true;}
         }catch(e){row.error=e.message;}results.push(row);
       });
       if(results.length===1&&results[0].native_enter)return JSON.stringify({ok:true,native_enter:true,context:state.context,field:results[0].field});

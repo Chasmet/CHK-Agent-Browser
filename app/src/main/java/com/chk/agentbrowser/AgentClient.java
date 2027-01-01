@@ -53,7 +53,7 @@ public final class AgentClient {
     private int networkErrors;
     private int generation;
     private volatile long lastContact;
-    private long lastHeartbeat;
+    private volatile long lastHeartbeat;
     private volatile String lastError = "";
     private volatile long lastRelayLatencyMs = -1L;
     private volatile long meanRelayLatencyMs = -1L;
@@ -188,6 +188,14 @@ public final class AgentClient {
         return action+" · "+(result.isEmpty()?"en cours":result);
     }
     public String lastErrorSummary(){return lastError.isEmpty()?"aucune":lastError;}
+    JSONObject relayMetrics()throws Exception{
+        long now=SystemClock.elapsedRealtime();
+        return new JSONObject().put("last_contact_age_ms",lastContact>0?Math.max(0L,now-lastContact):-1L)
+            .put("last_heartbeat_age_ms",lastHeartbeat>0?Math.max(0L,now-lastHeartbeat):-1L)
+            .put("last_http_ms",lastRelayLatencyMs).put("last_phone_command_ms",lastCommandDurationMs)
+            .put("http_success_count",successfulRequests).put("http_failure_count",failedRequests)
+            .put("result_waiting_for_delivery",!settings.getString("result_outbox","").isEmpty());
+    }
     public String telemetrySummary(){
         return "Latence relais : "+(lastRelayLatencyMs<0?"non mesurée":lastRelayLatencyMs+" ms")+
             "\nMoyenne mobile : "+(meanRelayLatencyMs<0?"non mesurée":meanRelayLatencyMs+" ms")+

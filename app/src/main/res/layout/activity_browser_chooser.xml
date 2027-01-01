@@ -43,7 +43,7 @@
             android:paddingEnd="8dp"
             android:layout_marginTop="2dp"
             android:layout_marginBottom="16dp"
-            android:text="Tes onglets Web, Tor et ton espace de travail."
+            android:text="Tes onglets Web et ton espace de travail."
             android:textColor="#C1BECC"
             android:textSize="14sp" />
         <Button

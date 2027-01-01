@@ -65,6 +65,16 @@ final class WorkspaceCapabilities {
         add(all,"media_transcribe","Transcription locale fr/en, modèle local requis.","path:string","language:string?","max_seconds:integer?","start_ms:integer?");
         add(all,"media_listen","Véritable extrait WAV PCM16 mono 16 kHz, 1..5 secondes ; transmettre audio_base64 comme AudioContent audio/wav, pas comme texte.","path:string","start_ms:integer?","max_seconds:integer?");
         add(all,"media_analyze_audio","Mesure PCM par passage 1..120 secondes : niveaux dBFS, silences et maximum numérique suspect ; ni LUFS ni identité vocale.","path:string","start_ms:integer?","max_seconds:integer?","silence_dbfs:number?");
+        add(all,"workspace_capabilities","Catalogue MCP paginé.","offset:integer?","query:string?");
+        add(all,"files_archive","Créer un ZIP sans écraser un fichier existant.","paths:array","destination:string");
+        add(all,"files_references","Rechercher les références locales au fichier.","path:string");
+        add(all,"video_editor_resume","Relancer depuis le début un rendu interrompu du même projet, sans remplacement.","replace:boolean?");
+        add(all,"cut_status","État du dernier lot ou du lot actif.","request_id:string?");
+        add(all,"cut_planning","Rappels enregistrés sur le téléphone.","offset:integer?");
+        add(all,"cut_schedule","Enregistrer des rappels locaux, sans publication.","entries:array");
+        add(all,"cut_submit","Créer un lot à partir de secondes ou de segments explicites.","request_id:string","path:string","seconds:integer?","segments:array?");
+        add(all,"cut_cancel","Demander l’arrêt du lot actif.","request_id:string");
+        add(all,"cut_resume","Reprendre les segments restants après interruption.","request_id:string");
         add(all,"media_audio_capabilities","Formats, limites et moteurs d'écoute disponibles.");
         add(all,"video_editor_capabilities","Fonctions Studio réellement disponibles sur ce téléphone.");
         add(all,"video_editor_project_import","Valide puis ouvre un montage JSON depuis Fichiers, sans perdre le projet précédent.","path:string");
@@ -93,9 +103,29 @@ final class WorkspaceCapabilities {
         add(all,"notes_read","Lit une note et sa révision.","id:string");
         add(all,"notes_save","Sauve une note avec contrôle de révision.","title:string","body:string","id:string?","revision:integer?","source_url:string?","pinned:boolean?","folder_id:string?");
         add(all,"workspace_status","États Android et version du protocole ; fichiers privés et autorisations externes séparés.");
+        add(all,"files_import","Importer des éléments préparés par le relais vers un dossier existant.","files:array","folder:string?");
+        add(all,"files_downloads","Lister les téléchargements accessibles.");
+        add(all,"files_import_download","Importer un téléchargement dans Fichiers.","name:string","path:string");
+        add(all,"notes_trash","Mettre une note à la corbeille.","id:string","revision:integer");
+        add(all,"notes_restore","Restaurer une note avec sa révision.","id:string","revision:integer");
+        add(all,"notes_export","Exporter une note vers un nouveau fichier.","id:string","path:string");
+        add(all,"media_model_status","État des modèles de transcription locaux.");
+        add(all,"video_editor_project_duplicate","Dupliquer le projet demandé.","id:string");
+        add(all,"video_editor_project_rename","Renommer le projet demandé.","id:string","name:string");
+        add(all,"video_editor_project_trash","Déplacer le projet vers la corbeille.","id:string");
+        add(all,"video_editor_project_restore","Restaurer le projet demandé.","id:string");
+        add(all,"video_editor_offline_audit","Analyser le projet Studio ouvert sans export.");
+        add(all,"video_editor_preset_alpha_omega","Charger le préréglage Alpha Omega.");
+        add(all,"publication_prepare","Préparer une publication sans la soumettre.","id:string","platform:string","destination_url:string","title:string?","caption:string?","media_paths:array?","hashtags:array?","account:string?","schedule_at:string?","promotion_mode:string?");
+        add(all,"publication_list","Liste du journal de publication.");
+        add(all,"publication_status","État enregistré de la publication.","id:string");
+        add(all,"publication_cancel","Annuler une préparation encore en attente.","id:string");
+        add(all,"publication_submit","Action web unique protégée, exige une preuve visible du résultat.","id:string","expected_host:string","selector:string","account_selector:string?","expected_url_contains:string?","expected_text:string?","mode:string?","schedule_proof:object?");
         String query=args.optString("query","").toLowerCase(Locale.ROOT);List<JSONObject> selected=new ArrayList<>();for(JSONObject item:all)if(item.getString("action").contains(query))selected.add(item);
         int offset=args.optInt("offset",0);if(offset<0||offset>selected.size())throw new Exception("Pagination du catalogue invalide.");JSONArray page=new JSONArray();for(int i=offset;i<Math.min(offset+8,selected.size());i++)page.put(selected.get(i));
-        return new JSONObject().put("workspace_version",VERSION).put("background_preview_version",1).put("browser",BrowserAutomation.capabilities()).put("scope","workspace_and_studio").put("transport","android_action").put("actions",page).put("total",selected.size()).put("next_offset",offset+8<selected.size()?offset+8:-1);
+        JSONArray names=new JSONArray();
+        for(JSONObject row:selected)names.put(row.getString("action"));
+        return new JSONObject().put("action_names",names).put("workspace_version",VERSION).put("background_preview_version",1).put("browser",BrowserAutomation.capabilities()).put("scope","workspace_and_studio").put("transport","android_action").put("actions",page).put("total",selected.size()).put("next_offset",offset+8<selected.size()?offset+8:-1);
     }
     private static void add(List<JSONObject> rows,String name,String description,String... fields)throws Exception{
         JSONObject properties=new JSONObject();JSONArray required=new JSONArray();

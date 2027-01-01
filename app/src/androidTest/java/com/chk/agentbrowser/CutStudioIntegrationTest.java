@@ -12,6 +12,30 @@ import static org.junit.Assert.*;
 /** Regression : Cut est isolé et garde ses programmations sans toucher à l'appli Cut Vidéo. */
 @RunWith(AndroidJUnit4.class)
 public final class CutStudioIntegrationTest {
+    @Test public void malformedPlanningCannotBeOverwritten() throws Exception {
+        android.content.Context app=InstrumentationRegistry.getInstrumentation().getTargetContext();
+        android.content.SharedPreferences isolated=app.getSharedPreferences("cut_bad_"+UUID.randomUUID(),0);
+        android.content.Context ctx=new android.content.ContextWrapper(app){
+            @Override public android.content.SharedPreferences getSharedPreferences(String name,int mode){
+                return CutStudioStore.PREFS.equals(name)?isolated:super.getSharedPreferences(name,mode);
+            }
+        };
+        try {
+            for(String raw:new String[]{"[", "[null]", "[{}]", "[] trailing"}){
+                assertTrue(isolated.edit().putString(CutStudioStore.KEY,raw).commit());
+                try {
+                    CutStudioStore.remove(ctx,"test");
+                    fail("A damaged schedule must block mutations");
+                }catch(java.io.IOException expected){
+                    assertTrue(expected.getMessage().contains("Planning Cut illisible"));
+                }
+                assertEquals(raw,isolated.getString(CutStudioStore.KEY,null));
+            }
+        }finally{
+            isolated.edit().clear().commit();
+        }
+    }
+
     @Test public void localPlanningPersistsAndValidatesNetworks() throws Exception {
         android.content.Context ctx=InstrumentationRegistry.getInstrumentation().getTargetContext();
         WorkspaceStore files=new WorkspaceStore(ctx);
