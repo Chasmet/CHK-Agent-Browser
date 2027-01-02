@@ -1,3 +1,12 @@
+# 1.0.874 — maintien du compositeur privé en arrière-plan
+
+- Le même WebView actif rejoint un écran virtuel privé du service, avec son document, ses champs et sa session ; retour dans l’Activity sans rechargement. Contextes et ressources sont restaurés à la fermeture ou à la révocation.
+- Un seul VirtualDisplay de navigation ; surface ImageReader renouvelée à la taille native de l’onglet, tampons immédiatement fermés, aperçu réduit et horodaté. Capture après barrière visuelle et nouvelle image, refus en cas de DOM modifié ou de pixels indisponibles. Aucun overlay, aucune permission nouvelle, aucun partage sans consentement.
+- Test Android réel sur émulateur standard : rAF, visibilité, changement de pixels, dialogue animé, brouillon et stockage, trois rattachements, screen-off. La confirmation sur HONOR et TikTok doit suivre l’installation, sans publication.
+- Diagnostic `private_browser_display` dans l’état du service. Le relais Render et les données de l’utilisateur restent inchangés.
+
+---
+
 # Navigateur — calendriers et interactions web en arrière-plan
 
 - L’inspecteur ne signale plus comme utilisable un descendant d’une fenêtre totalement transparente. Le refus de clic précise la cause (opacité, visibilité, dimensions, dialogue hors contexte).

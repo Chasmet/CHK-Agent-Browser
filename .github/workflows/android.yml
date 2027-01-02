@@ -74,7 +74,9 @@ jobs:
           arch: x86_64
           disable-animations: true
           emulator-options: -no-window -no-audio -no-boot-anim -gpu swangle -no-snapshot
-          script: bash validation/glb_android_checks.sh
+          script: |
+            bash validation/glb_android_checks.sh
+            ./gradlew --no-daemon :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.chk.agentbrowser.BackgroundWebDisplayTest
       - name: Tester navigateur, Fichiers, Notes et véritable export vidéo sur Android
         uses: reactivecircus/android-emulator-runner@v2
         with:
@@ -88,7 +90,7 @@ jobs:
             bash validation/install_studio_test_model.sh
             # Keep all pre-existing regression tests on their original ATD environment.
             # The four GLB GPU tests are mandatory in the standard-image step above; ATD disables drawing.
-            ./gradlew --no-daemon :app:connectedDebugAndroidTest -Pandroid.injected.androidTest.leaveApksInstalledAfterRun=true -Pandroid.testInstrumentationRunnerArguments.notClass=com.chk.agentbrowser.GlbViewerIntegrationTest
+            ./gradlew --no-daemon :app:connectedDebugAndroidTest -Pandroid.injected.androidTest.leaveApksInstalledAfterRun=true -Pandroid.testInstrumentationRunnerArguments.notClass=com.chk.agentbrowser.GlbViewerIntegrationTest,com.chk.agentbrowser.BackgroundWebDisplayTest
             adb pull /data/local/tmp/chk-autonomy-fixtures app/build/autonomy-fixtures
       - uses: actions/setup-python@v5
         with:
@@ -163,7 +165,7 @@ jobs:
           PYAPK
           SIGNER="$ANDROID_HOME/build-tools/35.0.0/apksigner"
           "$SIGNER" verify --verbose --print-certs "$APK"
-          curl --fail --silent --show-error --location --retry 2 -o previous-release.apk https://github.com/Chasmet/CHK-Agent-Browser/releases/download/v1.0.871/CHK-Agent-Browser-1.0.871.apk
+          curl --fail --silent --show-error --location --retry 2 -o previous-release.apk https://github.com/Chasmet/CHK-Agent-Browser/releases/download/v1.0.873/CHK-Agent-Browser-1.0.873.apk
           cert() { "$SIGNER" verify --print-certs "$1" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p'; }
           PREVIOUS_CERT=$(cert previous-release.apk)
           test -n "$PREVIOUS_CERT"

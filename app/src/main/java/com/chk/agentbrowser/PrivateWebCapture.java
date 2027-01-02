@@ -26,7 +26,11 @@ final class PrivateWebCapture {
         if(!BrowserWebState.alive(web)||!owner.isActive()){result.unavailable("Onglet fermé ou capture annulée.");return;}
         if(protectedWindow(web)){result.unavailable("Fenêtre protégée.");return;}
         if(BrowserRecording.owns(web)){BrowserRecording.capture(web,info,result);return;}
+        if(BackgroundWebDisplay.owns(web)){BackgroundWebDisplay.capture(app,web,info,owner,result);return;}
         if(AgentVision.visibleWindow(web)){result.unavailable("Onglet revenu au premier plan. Actualise l’observation.");return;}
+        if(BackgroundWebDisplay.running()&&web.getContext() instanceof android.content.MutableContextWrapper){
+            result.unavailable("Onglet hors écran privé actif : aucune capture ancienne ne sera renvoyée.");return;
+        }
         // A PC renderer must never be attached to a different window solely for
         // a screenshot. Chromium can permanently clamp its visualViewport to the
         // physical display height even when the native View bounds are unchanged.

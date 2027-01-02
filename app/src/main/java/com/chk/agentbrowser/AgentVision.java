@@ -272,7 +272,8 @@ final class AgentVision {
         info.put("capture_source","unavailable_background_webview").put("visual_verified",false)
             .put("capture_available",false).put("capture_current",false).put("capture_status","unavailable").put("reason",reason);
         JSONObject frame=webFrames.get(web);
-        if(frame!=null&&frame.optString("revision").equals(info.optString("revision"))
+        if(!(BackgroundWebDisplay.running()&&web.getContext() instanceof android.content.MutableContextWrapper)
+            &&frame!=null&&frame.optString("revision").equals(info.optString("revision"))
             &&frame.optString("context").equals(info.optString("context"))
             &&frame.optString("url").equals(info.optString("url"))){
             long age=android.os.SystemClock.elapsedRealtime()-frame.optLong("elapsed_at");

@@ -332,11 +332,11 @@ public final class AgentClient {
     public void setAutonomous(boolean allow){
         settings.edit().putBoolean("autonomous_mode",allow).apply();
         Local3Client.get(app).consentChanged();
-        if(!allow)ui.post(this::closeRetainedBrowser);
+        if(!allow)ui.post(()->{BackgroundWebDisplay.releaseIfUnauthorized();closeRetainedBrowser();});
         deliverPending();
     }
     public boolean isPreviewAllowed(){return settings.getBoolean("preview_allowed",false);}
-    public void setPreviewAllowed(boolean allow){settings.edit().putBoolean("preview_allowed",allow).apply();}
+    public void setPreviewAllowed(boolean allow){settings.edit().putBoolean("preview_allowed",allow).apply();if(!allow)ui.post(BackgroundWebDisplay::clearPreview);}
     public void setBackgroundHandler(CommandHandler listener){
         backgroundHandler=listener;
         deliverPending();

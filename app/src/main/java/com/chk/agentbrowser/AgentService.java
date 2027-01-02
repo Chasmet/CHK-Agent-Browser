@@ -74,6 +74,7 @@ public final class AgentService extends Service implements AgentClient.IncomingL
             .put("recovery_requests",service==null?0:service.recoveryRequests)
             .put("last_recovery_reason",service==null?"":service.lastRecoveryReason)
             .put("last_recovery_request_ms",service==null?0L:service.lastRecoveryRequest)
+            .put("private_browser_display",BackgroundWebDisplay.status())
             .put("screen_off_commands",service==null?0:service.screenOffCommands)
             .put("last_screen_off_command_ms",service==null?0L:service.lastScreenOffCommand);
             PowerManager power=(PowerManager)c.getSystemService(POWER_SERVICE);
@@ -392,6 +393,8 @@ public final class AgentService extends Service implements AgentClient.IncomingL
             return START_NOT_STICKY;
         }
         foregroundReady=true;cancelRecovery();
+        BackgroundWebDisplay.start(this,()->foregroundReady&&!deliberateStop&&AgentClient.get(this).isAutonomous()
+            &&(AgentClient.get(this).isEnabled()||Local2Client.get(this).enabled()||Local3Client.get(this).enabled()));
         getSharedPreferences("mcp_service_health",0).edit().putString("start_error","aucun").apply();
         if(background!=null&&!AgentClient.get(this).isEnabled()){
             AgentClient.get(this).removeBackgroundHandler(background);background.destroy();background=null;
@@ -543,6 +546,7 @@ public final class AgentService extends Service implements AgentClient.IncomingL
     @Override public IBinder onBind(Intent intent){return null;}
     @Override public void onDestroy() {
         foregroundReady=false;
+        BackgroundWebDisplay.stop();
         stopRelayWatchdog();
         android.content.SharedPreferences health=getSharedPreferences("mcp_service_health",0);
         long now=SystemClock.elapsedRealtime(),previous=health.getLong("last_destroy_elapsed",-1);

@@ -57,6 +57,7 @@ public class MainActivity extends Activity {
     private boolean bottomNavCollapsed;
     private boolean explicitPageOnResume;
     private boolean resumed;
+    private boolean pausedForAgent;
     private BrowserHome home;
     private View fullScreenVideo;
     private WebChromeClient.CustomViewCallback fullScreenCallback;
@@ -395,6 +396,7 @@ public class MainActivity extends Activity {
         agentClient.browserInterrupted();
         if(fileCallback!=null){fileCallback.onReceiveValue(null);fileCallback=null;}
         if(pendingUploadWeb==dead){pendingUploadUris=null;pendingUploadCallback=null;pendingUploadWeb=null;}
+        BackgroundWebDisplay.release(dead,false);
         if(dead.getParent() instanceof ViewGroup)((ViewGroup)dead.getParent()).removeView(dead);
         beginNavigation(dead);BrowserWebState.close(dead);dead.destroy();pageErrors.remove(dead);pageErrorUrls.remove(dead);
         WebView replacement=new WebView(new android.content.MutableContextWrapper(this));configure(replacement);BrowserWebState.remember(replacement,url);
@@ -405,8 +407,8 @@ public class MainActivity extends Activity {
     }
     private void select(WebView web){
         if(!tabs.contains(web))return;
-        if(current==web&&web.getParent()==container)return;
-        if(current!=null)container.removeView(current);
+        if(current==web&&(web.getParent()==container||BackgroundWebDisplay.owns(web)))return;
+        if(current!=null){BackgroundWebDisplay.release(current,false);container.removeView(current);}
         current=web;
         if(web.getParent() instanceof ViewGroup)((ViewGroup)web.getParent()).removeView(web);
         String page=web.getUrl()==null?BrowserWebState.url(web):web.getUrl();
@@ -423,11 +425,13 @@ public class MainActivity extends Activity {
         // Restored background tabs are lazy: only the selected tab loads over the network.
         if(web.getUrl()==null&&BrowserWebState.alive(web)&&!BrowserWebState.pendingPopup(web)){beginNavigation(web);BrowserViewport.load(MainActivity.this,web,page);}
         saveTabs();
+        if(pausedForAgent)maintainPrivateBrowser();
     }
     private void close(WebView web){
         int i=tabs.indexOf(web);if(i<0)return;
         BrowserTabShelf.rememberClosed(web);
         tabs.remove(i);
+        BackgroundWebDisplay.release(web,false);
         if(current==web){
             container.removeView(web);current=null;
             if(!tabs.isEmpty())select(tabs.get(Math.max(0,i-1)));
@@ -471,7 +475,11 @@ public class MainActivity extends Activity {
     }
     @Override protected void onResume(){
         super.onResume();
-        resumed=true;transfers.resume();
+        resumed=true;pausedForAgent=false;
+        BackgroundWebDisplay.release(current,true);
+        if(BrowserWebState.alive(current)&&current.getParent()!=container&&!BrowserRecording.owns(current))select(current);
+        if(BrowserWebState.alive(current)&&current.getParent()==container)BrowserViewport.apply(this,current,BrowserWebState.url(current));
+        transfers.resume();
         transferHandler.removeCallbacks(connectionTick);transferHandler.post(connectionTick);
         if(workspace!=null&&!activeSpace.equals("browser"))workspace.refresh();
         if(agentClient!=null){
@@ -496,13 +504,19 @@ public class MainActivity extends Activity {
         explicitPageOnResume=false;
     }
     @Override protected void onPause(){
-        resumed=false;transfers.pause();
+        resumed=false;pausedForAgent=true;transfers.pause();
         saveTabs();transferHandler.removeCallbacks(connectionTick);
         if(agentClient!=null) {
             if(current!=null)AgentService.syncVisible(this,current.getUrl());
             agentClient.detach(this);
         }
         super.onPause();
+        maintainPrivateBrowser();
+    }
+    @Override protected void onStop(){super.onStop();maintainPrivateBrowser();}
+    private void maintainPrivateBrowser(){
+        if(pausedForAgent&&!isFinishing()&&!isDestroyed()&&agentClient!=null&&agentClient.isAutonomous()
+            &&fileCallback==null&&mediaChooser==null&&fullScreenVideo==null)BackgroundWebDisplay.ensure(current);
     }
     @Override public boolean dispatchTouchEvent(android.view.MotionEvent event){
         // Physical input reaches the Activity first. Agent gestures dispatch to
@@ -520,6 +534,7 @@ public class MainActivity extends Activity {
         // Keep the user's Files/Notes screen intact while the agent uses the tab.
         if(!resumed){
             if(current!=null)AgentVision.ensureMeasured(current);
+            maintainPrivateBrowser();
             return;
         }
         if(!"browser".equals(activeSpace))showSpace("browser");
@@ -677,6 +692,7 @@ public class MainActivity extends Activity {
             public void finish(boolean ok,String result){transferHandler.post(()->{if(!isDestroyed())finishAgentAction(ok);});originalCallback.finish(ok,result);}
         };
         if(!agentClient.commandEnabled(callback)){callback.finish(false,callback.isLocal3()?"Local 3 désactivé.":callback.isLocal2()?"Local 2 désactivé.":"MCP Render désactivé par le propriétaire.");return;}
+        if(!resumed&&!WorkspaceCommands.handles(action))maintainPrivateBrowser();
         if(DesktopCommands.handles(action,args)){
             JSONObject observation=BrowserAutomation.targetedObservation(action,args);
             if(observation!=null){
@@ -1116,11 +1132,12 @@ public class MainActivity extends Activity {
         downloads.cancel("Fenêtre fermée avant la confirmation du téléchargement.");
         if(transfers!=null)transfers.destroy();
         for(Runnable cancel:new ArrayList<>(navigationCancels.values()))cancel.run();navigationCancels.clear();
+        BackgroundWebDisplay.release(current,false);
         boolean retained=agentClient!=null&&agentClient.retainBrowser(this,tabs,current);
         if(agentClient!=null)agentClient.releaseBrowser(this);
         super.onDestroy();
         if(home!=null)home.destroy();if(workspace!=null)workspace.destroy();hideFullScreenVideo();
-        for(WebView v:tabs){if(v.getParent() instanceof ViewGroup)((ViewGroup)v.getParent()).removeView(v);if(!retained){BrowserWebState.close(v);v.destroy();}}
+        for(WebView v:tabs){if(!retained){if(v.getParent() instanceof ViewGroup)((ViewGroup)v.getParent()).removeView(v);BrowserWebState.close(v);v.destroy();}}
         tabs.clear();
         cancelMediaChooser();
         if(fileCallback!=null){fileCallback.onReceiveValue(null);fileCallback=null;}

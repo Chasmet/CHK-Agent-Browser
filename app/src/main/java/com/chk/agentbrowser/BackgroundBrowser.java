@@ -74,9 +74,10 @@ public final class BackgroundBrowser implements AgentClient.CommandHandler {
             else if(web.getUrl()!=null&&!BrowserWebState.loaded(web)&&web.getProgress()<100)
                 loads.begin(web,BrowserWebState.documentVersion(web));
         }
-        AgentVision.ensureMeasured(current);
+        AgentVision.ensureMeasured(current);BackgroundWebDisplay.ensure(current);
     }
     SharedTabs releaseSharedTabs(){
+        BackgroundWebDisplay.release(current,false);
         closed=true;loads.close();main.removeCallbacksAndMessages(null);
         downloads.cancel("Moteur web remplacé avant la confirmation du téléchargement.");
         SharedTabs state=new SharedTabs(new ArrayList<>(tabs),current);
@@ -120,8 +121,8 @@ public final class BackgroundBrowser implements AgentClient.CommandHandler {
             @Override public boolean onRenderProcessGone(WebView dead,android.webkit.RenderProcessGoneDetail detail){
                 String url=BrowserWebState.url(dead);int index=tabs.indexOf(dead);boolean active=current==dead;
                 loads.cancel(dead,"Onglet interrompu par Android. Aucune action envoyée.");AgentClient.get(app).browserInterrupted();
-                BrowserWebState.close(dead);dead.destroy();
-                if(index>=0){WebView replacement=createWebView();BrowserWebState.remember(replacement,url);tabs.set(index,replacement);if(active){current=replacement;saveLast(url);}}
+                BackgroundWebDisplay.release(dead,false);BrowserWebState.close(dead);dead.destroy();
+                if(index>=0){WebView replacement=createWebView();BrowserWebState.remember(replacement,url);tabs.set(index,replacement);if(active){current=replacement;BackgroundWebDisplay.ensure(current);saveLast(url);}}
                 return true;
             }
             @Override public void onPageFinished(WebView view,String url){
@@ -226,6 +227,7 @@ public final class BackgroundBrowser implements AgentClient.CommandHandler {
 
     public void destroy(){
         closed=true;loads.close();main.removeCallbacksAndMessages(null);
+        BackgroundWebDisplay.release(current,false);
         downloads.cancel("Moteur web remplacé avant la confirmation du téléchargement.");
         for(WebView web:new ArrayList<>(tabs)){try{BrowserWebState.close(web);web.stopLoading();web.destroy();}catch(Exception ignored){}}
         tabs.clear();current=null;
@@ -233,18 +235,19 @@ public final class BackgroundBrowser implements AgentClient.CommandHandler {
         pendingUploadCallback=null;pendingUploadUris=null;pendingUploadWeb=null;
     }
     private void selectTab(WebView web){
-        if(current!=web){WebView old=current;current=web;loads.deselect(old);}
+        if(current!=web){WebView old=current;BackgroundWebDisplay.release(old,false);current=web;loads.deselect(old);}
+        BackgroundWebDisplay.ensure(current);
     }
     private void closeTab(WebView web){
         if(web==null||!tabs.contains(web))return;
         loads.cancel(web,"Onglet fermé. Aucune action envoyée.");
-        int index=tabs.indexOf(web);tabs.remove(web);try{BrowserWebState.close(web);web.destroy();}catch(Exception ignored){}
+        int index=tabs.indexOf(web);tabs.remove(web);BackgroundWebDisplay.release(web,false);try{BrowserWebState.close(web);web.destroy();}catch(Exception ignored){}
         if(current==web)current=tabs.isEmpty()?null:tabs.get(Math.max(0,Math.min(index-1,tabs.size()-1)));
         if(current==null&&!closed){current=createWebView();tabs.add(current);restore();}
-        saveSharedTabs();
+        BackgroundWebDisplay.ensure(current);saveSharedTabs();
     }
     private void afterLoad(AgentClient.ResultCallback callback,Runnable task){
-        WebView tab=current;
+        WebView tab=current;BackgroundWebDisplay.ensure(tab);
         long document=loads.expected(tab,BrowserWebState.documentVersion(tab));
         loads.submit(tab,()->{
             if(!callback.isActive())return;
@@ -307,6 +310,7 @@ public final class BackgroundBrowser implements AgentClient.CommandHandler {
                 if(tabs.size()>=BrowserPolicy.MAX_TABS){callback.finish(false,"Maximum 24 onglets.");return;}
                 selectTab(createWebView());tabs.add(current);
             }else if(current==null){current=createWebView();tabs.add(current);}
+            BackgroundWebDisplay.ensure(current);
             long before=BrowserWebState.documentVersion(current);WebView navigated=current;
             loads.begin(current,before+1);BrowserViewport.load(app,current,url);saveLast(url);
             if(shared){startNavigationCheck(navigated,before,callback);return;}

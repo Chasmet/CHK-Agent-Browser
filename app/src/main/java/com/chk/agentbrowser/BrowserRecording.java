@@ -128,6 +128,7 @@ final class BrowserRecording {
             recorder.setOnErrorListener((r,what,extra)->stop("Encodeur vidéo interrompu : "+what+"/"+extra));
             recorder.prepare();
             if(Build.VERSION.SDK_INT>=33)android.graphics.HardwareRenderer.setDrawingEnabled(true);
+            BackgroundWebDisplay.release(web,true);
             parent=web.getParent() instanceof ViewGroup?(ViewGroup)web.getParent():null;
             index=parent==null?0:parent.indexOfChild(web);layout=web.getLayoutParams();visibility=web.getVisibility();
             left=web.getLeft();top=web.getTop();right=web.getRight();bottom=web.getBottom();
@@ -179,6 +180,7 @@ final class BrowserRecording {
             }catch(Exception ignored){}
             try{if(presentation!=null)presentation.dismiss();}catch(Exception ignored){}
             try{if(display!=null)display.release();}catch(Exception ignored){}
+            if(!AgentVision.visibleWindow(web))BackgroundWebDisplay.ensure(web);
         }
         void stop(String reason){
             if(finishing)return;finishing=true;error=reason==null?"":reason;

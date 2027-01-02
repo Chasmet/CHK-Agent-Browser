@@ -214,6 +214,7 @@ final class BrowserViewport {
         if(web.getPivotY()!=0f||!web.isLaidOut())web.setPivotY(0f);
         if(Math.abs(web.getScaleX()-scale)>0.00001f)web.setScaleX(scale);
         if(Math.abs(web.getScaleY()-scale)>0.00001f)web.setScaleY(scale);
+        BackgroundWebDisplay.viewportChanged(web);
     }
     static JSONObject info(Context app,WebView web)throws Exception {
         String url=web.getUrl()==null?BrowserWebState.url(web):web.getUrl();
