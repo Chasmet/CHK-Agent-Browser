@@ -1,3 +1,10 @@
+# 1.0.875 — ouverture directe du navigateur classique
+
+- Suppression du choix de navigateur au démarrage : l’icône existante ouvre directement le navigateur classique, sans écran intermédiaire ni Activity résiduelle.
+- Au retour Android depuis la racine du navigateur, la tâche passe en arrière-plan au lieu de fermer le navigateur ; le service et son écran virtuel privé restent disponibles selon les autorisations existantes.
+- Android intégré reste accessible sur les appareils compatibles dans Réglages > Navigation et données.
+- Test de régression du vrai point d’entrée Android et de l’accès facultatif à Android intégré depuis les réglages. Aucune modification des comptes, dossiers, onglets enregistrés ou réglages MCP.
+
 # 1.0.874 — maintien du compositeur privé en arrière-plan
 
 - Le même WebView actif rejoint un écran virtuel privé du service, avec son document, ses champs et sa session ; retour dans l’Activity sans rechargement. Contextes et ressources sont restaurés à la fermeture ou à la révocation.

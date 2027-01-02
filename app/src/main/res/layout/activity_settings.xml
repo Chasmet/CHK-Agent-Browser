@@ -141,6 +141,8 @@
                 <TextView style="@style/PrefsText" android:text="La navigation utilise la connexion du téléphone. Les transferts de fichiers peuvent reprendre après une interruption, jusqu’à 6 Go par fichier."/>
                 <Button android:id="@+id/publications" style="@style/PrefsAction"
                     android:text="Publications et campagnes"/>
+                <Button android:id="@+id/settings_native_android" style="@style/PrefsAction"
+                    android:text="Android intégré · applications réelles" android:visibility="gone"/>
                 <Button android:id="@+id/clear_history" style="@style/PrefsAction"
                     android:textColor="@color/settings_red" android:text="Effacer l’historique local"/>
             </LinearLayout>

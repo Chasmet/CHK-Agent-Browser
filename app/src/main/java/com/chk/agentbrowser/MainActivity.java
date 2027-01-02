@@ -1126,7 +1126,8 @@ public class MainActivity extends Activity {
         if(fullScreenVideo!=null){hideFullScreenVideo();return;}
         if(focusMode){setFocusMode(false);return;}
         if(!activeSpace.equals("browser")){if(workspace.back())return;showSpace("browser");return;}
-        if(current!=null&&current.canGoBack()){beginNavigation(current);current.goBack();}else super.onBackPressed();
+        if(current!=null&&current.canGoBack()){beginNavigation(current);current.goBack();}
+        else if(!moveTaskToBack(true))super.onBackPressed();
     }
     @Override protected void onDestroy(){
         downloads.cancel("Fenêtre fermée avant la confirmation du téléchargement.");

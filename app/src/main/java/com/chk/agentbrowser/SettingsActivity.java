@@ -125,6 +125,12 @@ public final class SettingsActivity extends Activity {
         findViewById(R.id.external_folders).setOnClickListener(v ->
             startActivity(new Intent(this, ExternalFilesActivity.class)));
         findViewById(R.id.publications).setOnClickListener(v -> showPublicationJobs());
+        View nativeAndroid = findViewById(R.id.settings_native_android);
+        if (getResources().getBoolean(R.bool.chk_native_display_supported)) {
+            nativeAndroid.setVisibility(View.VISIBLE);
+            nativeAndroid.setOnClickListener(v ->
+                startActivity(new Intent(this, NativeAndroidActivity.class)));
+        }
         findViewById(R.id.notification_settings).setOnClickListener(v ->
             startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
                 Uri.parse("package:" + getPackageName()))));

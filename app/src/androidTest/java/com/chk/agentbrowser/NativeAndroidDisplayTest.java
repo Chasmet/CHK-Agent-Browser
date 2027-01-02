@@ -26,17 +26,37 @@ public final class NativeAndroidDisplayTest {
         assertFalse(NativeDisplayMcp.validPackage(null));
     }
 
-    @Test public void chkLauncherKeepsClassicAndIntegratedWithoutQemu() {
+    @Test public void launcherOpensClassicDirectlyWithoutChooser() throws Exception {
         Instrumentation instrument = InstrumentationRegistry.getInstrumentation();
         Context app = instrument.getTargetContext();
-        Intent intent = new Intent(app, BrowserChooserActivity.class);
+        Intent launch = app.getPackageManager().getLaunchIntentForPackage(app.getPackageName());
+        assertNotNull(launch);
+        assertNotNull(launch.getComponent());
+        assertEquals(MainActivity.class.getName(),
+                app.getPackageManager().getActivityInfo(launch.getComponent(), 0).targetActivity);
+        Activity browser = instrument.startActivitySync(launch);
+        try {
+            assertTrue(browser instanceof MainActivity);
+            instrument.runOnMainSync(() -> {
+                assertNotNull(browser.findViewById(R.id.web_container));
+                assertNotNull(browser.findViewById(R.id.address));
+            });
+        } finally {
+            instrument.runOnMainSync(browser::finish);
+        }
+    }
+
+    @Test public void integratedAndroidRemainsAvailableInSettingsWithoutQemu() {
+        Instrumentation instrument = InstrumentationRegistry.getInstrumentation();
+        Context app = instrument.getTargetContext();
+        org.junit.Assume.assumeTrue(app.getResources().getBoolean(R.bool.chk_native_display_supported));
+        Intent intent = new Intent(app, SettingsActivity.class);
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         Instrumentation.ActivityMonitor nativeMonitor =
                 instrument.addMonitor(NativeAndroidActivity.class.getName(), null, false);
         Activity launcher = instrument.startActivitySync(intent);
         try {
-            assertNotNull(launcher.findViewById(R.id.open_classic));
-            View nativeButton = launcher.findViewById(R.id.open_native_android);
+            View nativeButton = launcher.findViewById(R.id.settings_native_android);
             assertNotNull(nativeButton);
             instrument.runOnMainSync(nativeButton::performClick);
             Activity nativeScreen = nativeMonitor.waitForActivityWithTimeout(8000);
